@@ -1,0 +1,348 @@
+<Window x:Class="AudioTray.TaskbarWidgetWindow"
+
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+
+        Title="AudioTray Widget"
+
+        Height="36" Width="240"
+
+        WindowStyle="None"
+
+        AllowsTransparency="True"
+
+        Background="Transparent"
+
+        ShowInTaskbar="False"
+
+        Topmost="True"
+
+        ResizeMode="NoResize"
+
+        MouseEnter="Window_MouseEnter"
+
+        MouseLeave="Window_MouseLeave"
+
+        PreviewMouseWheel="Window_PreviewMouseWheel">
+
+
+
+    <Window.Resources>
+
+        <!-- Windows 11 Taskbar Widget Control Button Style -->
+
+        <Style x:Key="WidgetControlBtn" TargetType="Button">
+
+            <Setter Property="Background" Value="Transparent"/>
+
+            <Setter Property="BorderThickness" Value="0"/>
+
+            <Setter Property="Cursor" Value="Hand"/>
+
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+
+            <Setter Property="Template">
+
+                <Setter.Value>
+
+                    <ControlTemplate TargetType="Button">
+
+                        <Border x:Name="border"
+
+                                Background="{TemplateBinding Background}"
+
+                                CornerRadius="5"
+
+                                Padding="2">
+
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                        </Border>
+
+                        <ControlTemplate.Triggers>
+
+                            <Trigger Property="IsMouseOver" Value="True">
+
+                                <Setter TargetName="border" Property="Background" Value="#35FFFFFF"/>
+
+                            </Trigger>
+
+                            <Trigger Property="IsPressed" Value="True">
+
+                                <Setter TargetName="border" Property="Background" Value="#1AFFFFFF"/>
+
+                            </Trigger>
+
+                        </ControlTemplate.Triggers>
+
+                    </ControlTemplate>
+
+                </Setter.Value>
+
+            </Setter>
+
+        </Style>
+
+    </Window.Resources>
+
+
+
+    <!-- Pill Container matching Windows 11 Taskbar item style -->
+
+    <Border x:Name="MainBorder"
+
+            CornerRadius="6"
+
+            Background="#201C24"
+
+            BorderBrush="#25FFFFFF"
+
+            BorderThickness="1"
+
+            Cursor="Arrow">
+
+        <Border.Triggers>
+
+            <!-- Hover transition can be handled via code or triggers -->
+
+        </Border.Triggers>
+
+
+
+        <Grid Margin="4,0,4,0">
+
+            <Grid.ColumnDefinitions>
+
+                <!-- Col 0: Album Art / App Icon (Clickable to open big flyout) -->
+
+                <ColumnDefinition x:Name="ColArt" Width="28"/>
+
+                <!-- Col 1: Song & Artist Text (Clickable to open big flyout) -->
+
+                <ColumnDefinition x:Name="ColText" Width="*"/>
+
+                <!-- Col 2: Media Controls (Prev, Play/Pause, Next) -->
+
+                <ColumnDefinition Width="Auto"/>
+
+            </Grid.ColumnDefinitions>
+
+
+
+            <!-- Album Art / Thumbnail -->
+            <Grid x:Name="ArtGrid"
+                  Grid.Column="0"
+                  Width="26" Height="26"
+                  VerticalAlignment="Center"
+                  HorizontalAlignment="Left"
+                  Cursor="Hand"
+                  MouseEnter="ArtGrid_MouseEnter"
+                  MouseLeave="ArtGrid_MouseLeave"
+                  MouseLeftButtonUp="Header_MouseLeftButtonUp"
+                  ToolTip="Clic para abrir controles detallados">
+                <Rectangle RadiusX="5" RadiusY="5" Fill="#2E2B38"/>
+                <Rectangle x:Name="ArtRect" RadiusX="5" RadiusY="5"
+                           RenderOptions.BitmapScalingMode="HighQuality">
+                    <Rectangle.Fill>
+                        <ImageBrush x:Name="ArtBrush" Stretch="UniformToFill"/>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle RadiusX="5" RadiusY="5"
+                           Stroke="#30FFFFFF" StrokeThickness="1"
+                           Fill="Transparent"/>
+
+                <!-- Spotify Heart Overlay Button (Visible ONLY on Hover AND if there is a Spotify match) -->
+                <Button x:Name="BtnWidgetHeart"
+                        Width="26" Height="26"
+                        Background="#9914141E"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        Visibility="Collapsed"
+                        Click="BtnWidgetHeart_Click"
+                        ToolTip="Guardar en favoritos de Spotify">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border CornerRadius="5" Background="{TemplateBinding Background}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path x:Name="WidgetHeartPath"
+                              Fill="Transparent"
+                              Stroke="#CBD5E1"
+                              StrokeThickness="1.8"
+                              Stretch="Uniform"
+                              Data="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+                    </Viewbox>
+                </Button>
+            </Grid>
+
+
+
+            <!-- Song Info text (Clickable) -->
+
+            <Grid x:Name="SongInfoGrid"
+
+                  Grid.Column="1" 
+
+                  Margin="6,0,4,0" 
+
+                  VerticalAlignment="Center"
+
+                  Background="Transparent"
+
+                  Cursor="Hand"
+
+                  MouseLeftButtonUp="Header_MouseLeftButtonUp">
+
+                <Grid.RowDefinitions>
+
+                    <RowDefinition Height="Auto"/>
+
+                    <RowDefinition Height="Auto"/>
+
+                </Grid.RowDefinitions>
+
+
+
+                <TextBlock x:Name="TxtTitle"
+
+                           Grid.Row="0"
+
+                           Text="Sin reproducción"
+
+                           FontSize="11"
+
+                           FontWeight="SemiBold"
+
+                           Foreground="#F8FAFC"
+
+                           TextTrimming="CharacterEllipsis"/>
+
+
+
+                <TextBlock x:Name="TxtArtist"
+
+                           Grid.Row="1"
+
+                           Text="Ninguna fuente activa"
+
+                           FontSize="9.5"
+
+                           Foreground="#94A3B8"
+
+                           TextTrimming="CharacterEllipsis"
+
+                           Margin="0,0,0,0"/>
+
+            </Grid>
+
+
+
+            <!-- Media Buttons (Prev, Play/Pause, Next) -->
+
+            <StackPanel x:Name="ControlsPanel"
+                        Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+
+                
+
+                <!-- Prev Button -->
+
+                <Button x:Name="BtnPrev"
+
+                        Style="{StaticResource WidgetControlBtn}"
+
+                        Width="22" Height="22"
+
+                        Margin="1,0,1,0"
+
+                        Click="BtnPrev_Click"
+
+                        ToolTip="Anterior">
+
+                    <Viewbox Width="9" Height="9">
+
+                        <Path Fill="#E2E8F0"
+
+                              Data="M 5,5 H 7.5 V 19 H 5 Z M 19,5 L 8.5,12 L 19,19 Z"
+
+                              Stretch="Uniform"/>
+
+                    </Viewbox>
+
+                </Button>
+
+
+
+                <!-- Play / Pause Button -->
+
+                <Button x:Name="BtnPlayPause"
+
+                        Style="{StaticResource WidgetControlBtn}"
+
+                        Width="24" Height="24"
+
+                        Margin="1,0,1,0"
+
+                        Click="BtnPlayPause_Click"
+
+                        ToolTip="Reproducir / Pausar">
+
+                    <Viewbox x:Name="VbPlayPause" Width="10" Height="10">
+
+                        <Path x:Name="PathPlayPause"
+
+                              Fill="#FFFFFF"
+
+                              Data="M 7,5 V 19 L 19,12 Z"
+
+                              Stretch="Uniform"/>
+
+                    </Viewbox>
+
+                </Button>
+
+
+
+                <!-- Next Button -->
+
+                <Button x:Name="BtnNext"
+
+                        Style="{StaticResource WidgetControlBtn}"
+
+                        Width="22" Height="22"
+
+                        Margin="1,0,1,0"
+
+                        Click="BtnNext_Click"
+
+                        ToolTip="Siguiente">
+
+                    <Viewbox Width="9" Height="9">
+
+                        <Path Fill="#E2E8F0"
+
+                              Data="M 5,5 L 15.5,12 L 5,19 Z M 16.5,5 H 19 V 19 H 16.5 Z"
+
+                              Stretch="Uniform"/>
+
+                    </Viewbox>
+
+                </Button>
+
+            </StackPanel>
+
+        </Grid>
+
+    </Border>
+
+</Window>
+

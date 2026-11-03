@@ -1,0 +1,497 @@
+<Window x:Class="AudioTray.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ajustes de AudioTray"
+        Width="440" Height="650"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <Style x:Key="SettingsOptionBtn" TargetType="Button">
+            <Setter Property="Background" Value="#25FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#35FFFFFF"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#45FFFFFF"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#70FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#1AFFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SpotifyPrimaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="#1DB954"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                Padding="10,6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#1ED760"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#169C46"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GlassyTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="#12FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#30FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="CaretBrush" Value="#1DB954"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="false" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="border" Property="BorderBrush" Value="#1DB954"/>
+                                <Setter TargetName="border" Property="Background" Value="#1EFFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GlassyPasswordBox" TargetType="PasswordBox">
+            <Setter Property="Background" Value="#12FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#30FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="CaretBrush" Value="#1DB954"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="false" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="border" Property="BorderBrush" Value="#1DB954"/>
+                                <Setter TargetName="border" Property="Background" Value="#1EFFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SubtleCloseBtn" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="6" Padding="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#30FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern Windows 11 Fluent Slider Style -->
+        <Style x:Key="FluentSliderStyle" TargetType="Slider">
+            <Setter Property="Stylus.IsPressAndHoldEnabled" Value="false"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center">
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static Slider.DecreaseLarge}">
+                                        <RepeatButton.Template>
+                                             <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" CornerRadius="2" Background="#38BDF8"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static Slider.IncreaseLarge}">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" CornerRadius="2" Background="#35FFFFFF"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Grid Width="18" Height="18" Cursor="Hand">
+                                                    <Ellipse Fill="#38BDF8" Width="16" Height="16"/>
+                                                    <Ellipse Fill="#FFFFFF" Width="8" Height="8"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="12">
+        <!-- Shadow -->
+        <Border CornerRadius="16" Background="#20000000">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="25" ShadowDepth="4" Opacity="0.75" Direction="270" Color="#000000"/>
+            </Border.Effect>
+        </Border>
+
+        <!-- Main Acrylic Modal Card -->
+        <Border CornerRadius="16"
+                Background="#1E1C2A"
+                BorderBrush="#40FFFFFF"
+                BorderThickness="1"
+                MouseLeftButtonDown="Header_MouseLeftButtonDown">
+            <Grid Margin="18">
+                <Grid.RowDefinitions>
+                    <!-- Header -->
+                    <RowDefinition Height="Auto"/>
+                    <!-- Content -->
+                    <RowDefinition Height="*"/>
+                    <!-- Footer / Close button -->
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Header Title & Close -->
+                <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,12">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource SubtleCloseBtn}"
+                            Width="26" Height="26"
+                            Click="BtnClose_Click"
+                            ToolTip="Cerrar ventana">
+                        <Viewbox Width="10" Height="10">
+                            <Path Stroke="#CBD5E1" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M 1,1 L 11,11 M 11,1 L 1,11"/>
+                        </Viewbox>
+                    </Button>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE713;"
+                                   FontFamily="Segoe MDL2 Assets"
+                                   FontSize="15"
+                                   Foreground="#38BDF8"
+                                   Margin="0,0,8,0"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="Ajustes de AudioTray"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="#FFFFFF"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Body Options -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{x:Null}" Margin="0,0,-4,0" Padding="0,0,4,0">
+                    <StackPanel VerticalAlignment="Top">
+                    
+                        <!-- ── Sección 1: Widget en la barra de tareas ────────────── -->
+                        <Border Background="#161522" CornerRadius="10" BorderBrush="#25FFFFFF" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <!-- Fila Toggle Activar/Desactivar -->
+                                <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                                    <Button x:Name="BtnToggleWidget" DockPanel.Dock="Right"
+                                            Height="28" Padding="10,2"
+                                            Style="{StaticResource SettingsOptionBtn}"
+                                            Click="BtnToggleWidget_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtToggleIcon" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="TxtToggleStatus" Text="Activado" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Widget en barra de tareas" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                        <TextBlock Text="Pastilla fija con controles multimedia" FontSize="10" Foreground="#64748B" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Opciones del Widget -->
+                                <StackPanel x:Name="PanelWidgetSizes">
+                                    <!-- Selección de Tamaño -->
+                                    <TextBlock Text="Tamaño del widget:" FontSize="11" Foreground="#94A3B8" Margin="0,2,0,6"/>
+                                    <UniformGrid Columns="4" Margin="0,0,0,8">
+                                        <Button x:Name="BtnMini" Height="48" Margin="2"
+                                                Style="{StaticResource SettingsOptionBtn}" Click="BtnSize_Click" Tag="130"
+                                                ToolTip="Solo miniatura y controles (cero roce con apps)">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Mini" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="(130px)" FontSize="9.5" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BtnCompact" Height="48" Margin="2"
+                                                Style="{StaticResource SettingsOptionBtn}" Click="BtnSize_Click" Tag="180"
+                                                ToolTip="Carátula, texto corto y controles">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Compacto" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="(180px)" FontSize="9.5" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BtnNormal" Height="48" Margin="2"
+                                                Style="{StaticResource SettingsOptionBtn}" Click="BtnSize_Click" Tag="220"
+                                                ToolTip="Tamaño estándar recomendado">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Normal" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="(220px)" FontSize="9.5" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BtnWide" Height="48" Margin="2"
+                                                Style="{StaticResource SettingsOptionBtn}" Click="BtnSize_Click" Tag="270"
+                                                ToolTip="Título y artista completos">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Amplio" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="(270px)" FontSize="9.5" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+
+                                    <!-- Separación desde el borde izquierdo -->
+                                    <DockPanel LastChildFill="True" Margin="0,4,0,3">
+                                        <TextBlock x:Name="TxtWidgetLeftOffset" DockPanel.Dock="Right" Text="14 px" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
+                                        <TextBlock Text="Separación desde el borde izquierdo:" FontSize="11" Foreground="#CBD5E1"/>
+                                    </DockPanel>
+                                    <Slider x:Name="SliderWidgetLeftOffset"
+                                            Style="{StaticResource FluentSliderStyle}"
+                                            Minimum="0" Maximum="300" TickFrequency="2"
+                                            IsSnapToTickEnabled="True"
+                                            ValueChanged="SliderWidgetLeftOffset_ValueChanged"
+                                            PreviewMouseWheel="SliderWidgetLeftOffset_PreviewMouseWheel"
+                                            Margin="2,2,2,4"/>
+                                    <TextBlock Text="💡 Ajusta la distancia horizontal entre el inicio de la barra de Windows y tu widget."
+                                               FontSize="9.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ── Sección 2: Reproductor flotante ──────────────────────── -->
+                        <Border Background="#161522" CornerRadius="10" BorderBrush="#25FFFFFF" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <!-- Fila Toggle Abrir en Hover -->
+                                <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                                    <Button x:Name="BtnToggleHoverFlyout" DockPanel.Dock="Right"
+                                            Height="28" Padding="10,2"
+                                            Style="{StaticResource SettingsOptionBtn}"
+                                            Click="BtnToggleHoverFlyout_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtToggleHoverIcon" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="TxtToggleHoverStatus" Text="Activado" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Abrir al pasar el cursor (Hover)" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                        <TextBlock Text="Mostrar al pasar el mouse por el icono del tray" FontSize="10" Foreground="#64748B" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <Separator Background="#1EFFFFFF" Margin="0,2,0,8"/>
+
+                                <!-- Fila Toggle Mostrar al cambiar volumen -->
+                                <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                                    <Button x:Name="BtnToggleVolumeFlyout" DockPanel.Dock="Right"
+                                            Height="28" Padding="10,2"
+                                            Style="{StaticResource SettingsOptionBtn}"
+                                            Click="BtnToggleVolumeFlyout_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtToggleVolumeIcon" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="TxtToggleVolumeStatus" Text="Activado" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Mostrar al cambiar volumen" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                        <TextBlock Text="Aparece al subir/bajar volumen en laptop o teclado" FontSize="10" Foreground="#64748B" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Slider Duración auto-ocultar -->
+                                <StackPanel x:Name="PanelVolumeDuration" Margin="0,0,0,8">
+                                    <DockPanel LastChildFill="True" Margin="0,0,0,3">
+                                        <TextBlock x:Name="TxtVolumeDuration" DockPanel.Dock="Right" Text="2.5 s" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
+                                        <TextBlock Text="Duración antes de ocultarse:" FontSize="11" Foreground="#CBD5E1"/>
+                                    </DockPanel>
+                                    <Slider x:Name="SliderVolumeDuration"
+                                            Style="{StaticResource FluentSliderStyle}"
+                                            Minimum="1.0" Maximum="6.0" TickFrequency="0.5"
+                                            IsSnapToTickEnabled="True"
+                                            ValueChanged="SliderVolumeDuration_ValueChanged"
+                                            PreviewMouseWheel="SliderVolumeDuration_PreviewMouseWheel"
+                                            Margin="2,2,2,2"/>
+                                </StackPanel>
+
+                                <Separator Background="#1EFFFFFF" Margin="0,2,0,8"/>
+
+                                <TextBlock Text="Fondo ambiental del reproductor flotante" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,0,0,8"/>
+
+                                <!-- Slider 1: Intensidad / Visibilidad de la portada -->
+                                <DockPanel LastChildFill="True" Margin="0,0,0,3">
+                                    <TextBlock x:Name="TxtBackdropOpacity" DockPanel.Dock="Right" Text="65%" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
+                                    <TextBlock Text="Intensidad de color de la portada:" FontSize="11" Foreground="#CBD5E1"/>
+                                </DockPanel>
+                                <Slider x:Name="SliderBackdropOpacity"
+                                        Style="{StaticResource FluentSliderStyle}"
+                                        Minimum="0.15" Maximum="1.0" TickFrequency="0.05"
+                                        IsSnapToTickEnabled="False"
+                                        ValueChanged="SliderBackdropOpacity_ValueChanged"
+                                        PreviewMouseWheel="SliderBackdropOpacity_PreviewMouseWheel"
+                                        Margin="2,2,2,6"/>
+
+                                <!-- Slider 2: Desenfoque / Nitidez de la portada -->
+                                <DockPanel LastChildFill="True" Margin="0,4,0,3">
+                                    <TextBlock x:Name="TxtBackdropBlur" DockPanel.Dock="Right" Text="20 px" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
+                                    <TextBlock Text="Desenfoque (Blur) del fondo:" FontSize="11" Foreground="#CBD5E1"/>
+                                </DockPanel>
+                                <Slider x:Name="SliderBackdropBlur"
+                                        Style="{StaticResource FluentSliderStyle}"
+                                        Minimum="2" Maximum="50" TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="SliderBackdropBlur_ValueChanged"
+                                        PreviewMouseWheel="SliderBackdropBlur_PreviewMouseWheel"
+                                        Margin="2,2,2,6"/>
+
+                                <TextBlock Text="💡 Menor desenfoque e intensidad alta hacen que la portada de fondo se aprecie viva y con detalle."
+                                           FontSize="9.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ── Sección 3: Spotify Web API (Favoritos exactos) ──────── -->
+                        <Border Background="#161522" CornerRadius="10" BorderBrush="#25FFFFFF" BorderThickness="1" Padding="12,10" Margin="0,0,0,4">
+                            <StackPanel>
+                                <!-- Header Spotify -->
+                                <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="DotSpotifyStatus" Width="8" Height="8" Fill="#64748B" Margin="0,0,6,0"/>
+                                        <TextBlock x:Name="TxtSpotifyStatus" Text="No conectado" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="#1DB954" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Sincronización Spotify (API)" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Panel no conectado: Credenciales y botón Conectar -->
+                                <StackPanel x:Name="PanelSpotifyDisconnected" Margin="0,4,0,0">
+                                    <TextBlock Text="Client ID de Spotify:" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtSpotifyClientId" Style="{StaticResource GlassyTextBox}" Margin="0,0,0,6"/>
+
+                                    <TextBlock Text="Client Secret de Spotify:" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <PasswordBox x:Name="TxtSpotifyClientSecret" Style="{StaticResource GlassyPasswordBox}" Margin="0,0,0,8"/>
+
+                                    <DockPanel LastChildFill="True">
+                                        <Button x:Name="BtnConnectSpotify"
+                                                DockPanel.Dock="Right"
+                                                Content="Conectar con Spotify"
+                                                Style="{StaticResource SpotifyPrimaryBtn}"
+                                                Height="28" Padding="12,2"
+                                                Click="BtnConnectSpotify_Click"/>
+                                        <TextBlock Text="Redirect URI: http://127.0.0.1:5000/callback"
+                                                   FontSize="9.5" Foreground="#64748B"
+                                                   VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </StackPanel>
+
+                                <!-- Panel conectado -->
+                                <StackPanel x:Name="PanelSpotifyConnected" Visibility="Collapsed" Margin="0,4,0,0">
+                                    <TextBlock Text="Tu cuenta de Spotify está vinculada. Ahora puedes ver y alternar tus favoritos con el botón de corazón con 100% de precisión y en tiempo real."
+                                               FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <Button x:Name="BtnDisconnectSpotify"
+                                            Content="Desvincular cuenta"
+                                            Style="{StaticResource SettingsOptionBtn}"
+                                            HorizontalAlignment="Left"
+                                            Height="30" Padding="14,4"
+                                            Click="BtnDisconnectSpotify_Click"/>
+                                </StackPanel>
+
+                                <!-- Mensaje de estado / feedback -->
+                                <TextBlock x:Name="TxtSpotifyFeedback"
+                                           FontSize="10" Foreground="#38BDF8"
+                                           TextWrapping="Wrap" Visibility="Collapsed"
+                                           Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Footer button -->
+                <Button Grid.Row="2"
+                        Content="Listo"
+                        HorizontalAlignment="Right"
+                        Width="84" Height="28"
+                        Style="{StaticResource SettingsOptionBtn}"
+                        Margin="0,8,0,0"
+                        Click="BtnClose_Click"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

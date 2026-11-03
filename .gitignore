@@ -1,0 +1,19 @@
+## Compilación y .NET
+bin/
+obj/
+publish/
+*.user
+*.suo
+
+## Logs locales y caché
+*.log
+.vs/
+.vscode/
+.idea/
+
+## Sistema Operativo
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
