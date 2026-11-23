@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using System.IO;
 
@@ -1076,6 +1076,12 @@ public partial class TaskbarWidgetWindow : Window
         _hasSpotifyMatch = hasMatch;
 
         _isSpotifyLiked = isLiked;
+
+        var curSession = _mediaManager.GetCurrentSelectedSession();
+        if (curSession?.Thumbnail != null && ArtBrush.ImageSource != curSession.Thumbnail)
+        {
+            ArtBrush.ImageSource = curSession.Thumbnail;
+        }
 
 
 
