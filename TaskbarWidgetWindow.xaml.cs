@@ -40,6 +40,8 @@ public partial class TaskbarWidgetWindow : Window
 
     private readonly FlyoutWindow? _flyoutWindow;
 
+    public event Action<double>? VolumeAdjusted;
+
 
 
     private bool _hasSpotifyMatch = false;
@@ -212,6 +214,8 @@ public partial class TaskbarWidgetWindow : Window
     {
 
         InitializeComponent();
+
+        Icon = IconHelper.CreateAppIconImage(64);
 
         _mediaManager = mediaManager;
 
@@ -903,6 +907,8 @@ public partial class TaskbarWidgetWindow : Window
 
     {
 
+        e.Handled = true;
+
         _openFlyoutAction?.Invoke(Left);
 
     }
@@ -970,51 +976,36 @@ public partial class TaskbarWidgetWindow : Window
 
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-
     {
-
         e.Handled = true;
 
-
-
-        // Si el cursor está sobre los controles de reproducción, ajustar el volumen
-
-        if (ControlsPanel.IsMouseOver)
-
+        // Si el cursor está sobre la portada (para añadir a Spotify), el scroll no debe hacer nada
+        if (ArtGrid.IsMouseOver || BtnWidgetHeart.IsMouseOver)
         {
-
-            _volumeDeltaAccumulator += e.Delta;
-
-
-
-            if (_volumeDeltaAccumulator >= 120)
-
-            {
-
-                _volumeDeltaAccumulator = 0;
-
-                TrayMouseWheelHook.AdjustVolume(0xAF); // VK_VOLUME_UP
-
-            }
-
-            else if (_volumeDeltaAccumulator <= -120)
-
-            {
-
-                _volumeDeltaAccumulator = 0;
-
-                TrayMouseWheelHook.AdjustVolume(0xAE); // VK_VOLUME_DOWN
-
-            }
-
             return;
-
         }
 
+        // Si el cursor está sobre los controles de reproducción, ajustar el volumen
+        if (ControlsPanel.IsMouseOver)
+        {
+            _volumeDeltaAccumulator += e.Delta;
 
+            if (_volumeDeltaAccumulator >= 120)
+            {
+                _volumeDeltaAccumulator = 0;
+                TrayMouseWheelHook.AdjustVolume(0xAF); // VK_VOLUME_UP
+                VolumeAdjusted?.Invoke(Left);
+            }
+            else if (_volumeDeltaAccumulator <= -120)
+            {
+                _volumeDeltaAccumulator = 0;
+                TrayMouseWheelHook.AdjustVolume(0xAE); // VK_VOLUME_DOWN
+                VolumeAdjusted?.Invoke(Left);
+            }
+            return;
+        }
 
-        // Fuera de los botones de reproducción, scroll intercambia fuentes
-
+        // Fuera de los botones de reproducción y portada, scroll intercambia fuentes
         _wheelDeltaAccumulator += e.Delta;
 
 

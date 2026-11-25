@@ -14,6 +14,16 @@ public partial class App : WpfApplication
     private static bool _ownsMutex;
     private static EventWaitHandle? _showFlyoutEvent;
     private static RegisteredWaitHandle? _registeredWaitHandle;
+    private enum VolumeAdjustSource
+    {
+        None,
+        Tray,
+        Widget,
+        System
+    }
+
+    private DateTime _lastVolumeAdjustTime = DateTime.MinValue;
+    private VolumeAdjustSource _lastVolumeAdjustSource = VolumeAdjustSource.None;
     private Forms.NotifyIcon? _notifyIcon;
     private MediaManager? _mediaManager;
     private FlyoutWindow? _flyoutWindow;
@@ -90,6 +100,7 @@ public partial class App : WpfApplication
         _notifyIcon.MouseMove += NotifyIcon_MouseMove;
         _notifyIcon.MouseClick += NotifyIcon_MouseClick;
         _notifyIcon.MouseDoubleClick += NotifyIcon_MouseDoubleClick;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
         // Start low-level mouse wheel hook for tray volume control (strictly over this tray icon)
         try
@@ -111,7 +122,63 @@ public partial class App : WpfApplication
                 {
                     if (!AppSettings.Current.ShowFlyoutOnVolumeChange) return;
 
-                    _flyoutWindow?.ShowFlyoutForVolume(AppSettings.Current.VolumeFlyoutDurationMs);
+                    // Si el volumen se acaba de ajustar desde el Tray o desde el Widget mediante la rueda del ratón,
+                    // no interferir con la posición dinámica ya establecida
+                    if ((DateTime.UtcNow - _lastVolumeAdjustTime).TotalMilliseconds < 600)
+                    {
+                        return;
+                    }
+
+                    // Ajuste de volumen externo/sistema (teclas del teclado, control deslizante de Windows, etc.)
+                    // 1. Si el reproductor flotante ya está visible, conservarlo en su posición actual y refrescar temporizador
+                    if (_flyoutWindow != null && _flyoutWindow.IsVisible)
+                    {
+                        _flyoutWindow.KeepFlyoutOpenForVolume(AppSettings.Current.VolumeFlyoutDurationMs);
+                        return;
+                    }
+
+                    // 2. Si no está visible, determinar la posición dinámica según el cursor del ratón
+                    if (IconHelper.GetCursorPos(out var cursorPos))
+                    {
+                        if (_taskbarWidgetWindow != null && _taskbarWidgetWindow.IsVisible)
+                        {
+                            // Cursor sobre el widget
+                            if (_taskbarWidgetWindow.IsMouseOver ||
+                                (cursorPos.X >= _taskbarWidgetWindow.Left &&
+                                 cursorPos.X <= _taskbarWidgetWindow.Left + _taskbarWidgetWindow.ActualWidth &&
+                                 cursorPos.Y >= _taskbarWidgetWindow.Top &&
+                                 cursorPos.Y <= _taskbarWidgetWindow.Top + _taskbarWidgetWindow.ActualHeight))
+                            {
+                                _flyoutWindow?.ShowFlyoutForVolumeAtLeft(_taskbarWidgetWindow.Left, AppSettings.Current.VolumeFlyoutDurationMs);
+                                return;
+                            }
+
+                            // Cursor sobre el área de la bandeja del sistema (esquina inferior derecha)
+                            if (TrayMouseWheelHook.IsCursorOverTray(cursorPos.X, cursorPos.Y))
+                            {
+                                _flyoutWindow?.ShowFlyoutForVolumeAtTray(AppSettings.Current.VolumeFlyoutDurationMs);
+                                return;
+                            }
+
+                            // Cursor en la mitad izquierda de la pantalla
+                            var workingArea = SystemParameters.WorkArea;
+                            if (cursorPos.X < (workingArea.Left + workingArea.Width / 2))
+                            {
+                                _flyoutWindow?.ShowFlyoutForVolumeAtLeft(_taskbarWidgetWindow.Left, AppSettings.Current.VolumeFlyoutDurationMs);
+                                return;
+                            }
+                        }
+                    }
+
+                    // Si la última interacción de volumen fue en el widget y está activo
+                    if (_lastVolumeAdjustSource == VolumeAdjustSource.Widget && _taskbarWidgetWindow != null && _taskbarWidgetWindow.IsVisible)
+                    {
+                        _flyoutWindow?.ShowFlyoutForVolumeAtLeft(_taskbarWidgetWindow.Left, AppSettings.Current.VolumeFlyoutDurationMs);
+                        return;
+                    }
+
+                    // Por defecto en la bandeja (esquina inferior derecha)
+                    _flyoutWindow?.ShowFlyoutForVolumeAtTray(AppSettings.Current.VolumeFlyoutDurationMs);
                 });
             };
 
@@ -121,9 +188,11 @@ public partial class App : WpfApplication
                 {
                     Dispatcher.Invoke(() =>
                     {
+                        _lastVolumeAdjustTime = DateTime.UtcNow;
+                        _lastVolumeAdjustSource = VolumeAdjustSource.Tray;
                         if (!AppSettings.Current.ShowFlyoutOnVolumeChange) return;
 
-                        _flyoutWindow?.ShowFlyoutForVolume(AppSettings.Current.VolumeFlyoutDurationMs);
+                        _flyoutWindow?.ShowFlyoutForVolumeAtTray(AppSettings.Current.VolumeFlyoutDurationMs);
                     });
                 };
             }
@@ -176,9 +245,22 @@ public partial class App : WpfApplication
             {
                 Dispatcher.Invoke(() =>
                 {
-                    _flyoutWindow?.ShowFlyoutAtLeft(widgetLeft);
+                    _flyoutWindow?.ToggleFlyoutAtLeft(widgetLeft);
                 });
             }, _flyoutWindow);
+
+            _taskbarWidgetWindow.VolumeAdjusted += (widgetLeft) =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    _lastVolumeAdjustTime = DateTime.UtcNow;
+                    _lastVolumeAdjustSource = VolumeAdjustSource.Widget;
+                    if (!AppSettings.Current.ShowFlyoutOnVolumeChange) return;
+
+                    _flyoutWindow?.ShowFlyoutForVolumeAtLeft(widgetLeft, AppSettings.Current.VolumeFlyoutDurationMs);
+                });
+            };
+
             _taskbarWidgetWindow.Show();
             try { File.AppendAllText(initLog, $"TaskbarWidgetWindow shown! Left={_taskbarWidgetWindow.Left}, Top={_taskbarWidgetWindow.Top}, IsLoaded={_taskbarWidgetWindow.IsLoaded}\n"); } catch { }
         }
@@ -330,8 +412,23 @@ public partial class App : WpfApplication
         }
     }
 
+    private void SystemEvents_UserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General || e.Category == Microsoft.Win32.UserPreferenceCategory.Color)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (_notifyIcon != null)
+                {
+                    _notifyIcon.Icon = IconHelper.CreateUniversalMediaIcon(32);
+                }
+            });
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_init.log");
         try { File.AppendAllText(logFile, $"[{DateTime.Now:HH:mm:ss.fff}] OnExit called! ExitCode={e.ApplicationExitCode}\nStack:\n{Environment.StackTrace}\n"); } catch { }
         _hoverCts?.Cancel();

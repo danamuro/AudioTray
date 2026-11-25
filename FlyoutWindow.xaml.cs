@@ -303,6 +303,8 @@ public partial class FlyoutWindow : Window
 
         InitializeComponent();
 
+        Icon = IconHelper.CreateAppIconImage(64);
+
         _mediaManager = mediaManager;
 
         _mediaManager.SessionsUpdated += MediaManager_SessionsUpdated;
@@ -1025,41 +1027,24 @@ public partial class FlyoutWindow : Window
 
 
 
-        // Si es la app de Spotify de escritorio y no tiene API, mostrar el corazón inmediatamente para interacción Win32
-
-        if (isSpotifyApp && !SpotifyService.Instance.IsConnected)
-
+        // Si es la app de Spotify de escritorio, mostrar el corazón inmediatamente
+        if (isSpotifyApp)
         {
-
             BtnSpotifyHeart.Visibility = Visibility.Visible;
-
             bool isLikedLocally = !string.IsNullOrEmpty(_currentTrackKey) && 
-
                                   AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
-
             _isCurrentTrackLiked = isLikedLocally;
-
             UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
         }
-
         else
-
         {
-
-            // Para cualquier otra app (YouTube, navegador, VLC, etc.) o con API oficial:
-
+            // Para cualquier otra app (YouTube, navegador, VLC, etc.):
             // Ocultar inicialmente mientras busca en Spotify; solo se mostrará cuando se confirme que hubo coincidencia en Spotify
-
             if (string.IsNullOrEmpty(_currentSpotifyTrackId))
-
             {
-
                 BtnSpotifyHeart.Visibility = Visibility.Collapsed;
-            NotifySpotifyMatchState();
-
+                NotifySpotifyMatchState();
             }
-
         }
 
 
@@ -1148,81 +1133,81 @@ public partial class FlyoutWindow : Window
 
 
 
-    public void ShowFlyoutAtLeft(double targetLeft)
+    public void ToggleFlyoutAtLeft(double targetLeft)
 
     {
 
-        if (!_isPinned)
+        if (IsVisible)
 
         {
 
-            var workingArea = SystemParameters.WorkArea;
+            HideFlyout();
 
-            Left = Math.Max(8, targetLeft);
-
-            Top = workingArea.Bottom - Height - 8;
-
-            _defaultLeft = Left;
-
-            _defaultTop = Top;
+            return;
 
         }
 
 
 
-        _openedTime = DateTime.UtcNow;
-
-        _outsideCount = 0;
-
-        _hasEnteredWindow = false;
-
-        _lastRenderedSelectedSessionId = null;
-
-        Show();
-
-        _ = _mediaManager.RefreshAllSessionsAsync();
-
-        _hoverCheckTimer.Start();
-
-
-
-        if (!string.IsNullOrEmpty(_currentTrackKey))
+        if ((DateTime.UtcNow - LastHideTime).TotalMilliseconds < 350)
 
         {
 
-            var sel = _mediaManager.GetCurrentSelectedSession();
-
-            TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
+            return;
 
         }
+
+
+
+        ShowFlyoutAtLeft(targetLeft);
 
     }
 
 
 
-    public void ShowFlyout()
-
+    public void ShowFlyoutAtLeft(double targetLeft)
     {
-
-        // Only reposition to default corner if not pinned (user may have dragged it)
-
         if (!_isPinned)
-
         {
-
             var workingArea = SystemParameters.WorkArea;
+            const double cardPadding = 10.0;
+            const double dockMargin = 6.0;
 
-            Left = workingArea.Right - Width - 8;
-
-            Top = workingArea.Bottom - Height - 8;
-
+            Left = Math.Max(dockMargin - cardPadding, targetLeft - cardPadding);
+            Top = workingArea.Bottom - Height + (cardPadding - dockMargin);
             _defaultLeft = Left;
-
             _defaultTop = Top;
-
         }
 
+        _openedTime = DateTime.UtcNow;
+        _outsideCount = 0;
+        _hasEnteredWindow = false;
+        _lastRenderedSelectedSessionId = null;
+        Show();
+        _ = _mediaManager.RefreshAllSessionsAsync();
+        _hoverCheckTimer.Start();
 
+        if (!string.IsNullOrEmpty(_currentTrackKey))
+        {
+            var sel = _mediaManager.GetCurrentSelectedSession();
+            TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
+        }
+    }
+
+    public void ShowFlyout()
+    {
+        // Only reposition to default corner if not pinned (user may have dragged it)
+        if (!_isPinned)
+        {
+            var workingArea = SystemParameters.WorkArea;
+            const double cardPadding = 10.0;
+            const double dockMargin = 6.0;
+
+            Left = workingArea.Right - Width + (cardPadding - dockMargin);
+            Top = workingArea.Bottom - Height + (cardPadding - dockMargin);
+            _defaultLeft = Left;
+            _defaultTop = Top;
+        }
 
         _openedTime = DateTime.UtcNow;
 
@@ -1274,7 +1259,39 @@ public partial class FlyoutWindow : Window
 
 
 
-    public void ShowFlyoutForVolume(int durationMs = 2500)
+    public void ShowFlyoutForVolumeAtLeft(double targetLeft, int durationMs = 2500)
+    {
+        _openedFromVolume = true;
+        _hasEnteredWindow = false;
+        _outsideCount = 0;
+
+        if (!IsVisible)
+        {
+            ShowFlyoutAtLeft(targetLeft);
+            _openedFromVolume = true;
+        }
+        else
+        {
+            if (!_isPinned)
+            {
+                var workingArea = SystemParameters.WorkArea;
+                const double cardPadding = 10.0;
+                const double dockMargin = 6.0;
+
+                Left = Math.Max(dockMargin - cardPadding, targetLeft - cardPadding);
+                Top = workingArea.Bottom - Height + (cardPadding - dockMargin);
+                _defaultLeft = Left;
+                _defaultTop = Top;
+            }
+            _ = _mediaManager.RefreshAllSessionsAsync();
+        }
+
+        _volumeAutoHideTimer.Stop();
+        _volumeAutoHideTimer.Interval = TimeSpan.FromMilliseconds(durationMs > 0 ? durationMs : 2500);
+        _volumeAutoHideTimer.Start();
+    }
+
+    public void ShowFlyoutForVolumeAtTray(int durationMs = 2500)
     {
         _openedFromVolume = true;
         _hasEnteredWindow = false;
@@ -1287,12 +1304,38 @@ public partial class FlyoutWindow : Window
         }
         else
         {
+            if (!_isPinned)
+            {
+                var workingArea = SystemParameters.WorkArea;
+                const double cardPadding = 10.0;
+                const double dockMargin = 6.0;
+
+                Left = workingArea.Right - Width + (cardPadding - dockMargin);
+                Top = workingArea.Bottom - Height + (cardPadding - dockMargin);
+                _defaultLeft = Left;
+                _defaultTop = Top;
+            }
             _ = _mediaManager.RefreshAllSessionsAsync();
         }
 
         _volumeAutoHideTimer.Stop();
         _volumeAutoHideTimer.Interval = TimeSpan.FromMilliseconds(durationMs > 0 ? durationMs : 2500);
         _volumeAutoHideTimer.Start();
+    }
+
+    public void KeepFlyoutOpenForVolume(int durationMs = 2500)
+    {
+        _openedFromVolume = true;
+        _outsideCount = 0;
+        _ = _mediaManager.RefreshAllSessionsAsync();
+        _volumeAutoHideTimer.Stop();
+        _volumeAutoHideTimer.Interval = TimeSpan.FromMilliseconds(durationMs > 0 ? durationMs : 2500);
+        _volumeAutoHideTimer.Start();
+    }
+
+    public void ShowFlyoutForVolume(int durationMs = 2500)
+    {
+        ShowFlyoutForVolumeAtTray(durationMs);
     }
 
     private void VolumeAutoHideTimer_Tick(object? sender, EventArgs e)
@@ -1429,146 +1472,58 @@ public partial class FlyoutWindow : Window
 
 
 
-    private void BtnPin_Click(object sender, RoutedEventArgs e)
-
-    {
-
-        _isPinned = !_isPinned;
-
-        if (_isPinned)
-
-        {
-
-            // Pinned: blue icon, show drag handle, hide close button
-
-            TxtPinIcon.Foreground = new SolidColorBrush(MediaColor.FromRgb(56, 189, 248));
-
-            BtnPin.ToolTip = "Desfijar reproductor (reproductor fijado)";
-
-            BtnDrag.Visibility = Visibility.Visible;
-
-            BtnClose.Visibility = Visibility.Collapsed;
-
-        }
-
-        else
-
-        {
-
-            // Unpinned: gray icon, hide drag handle, show close button, restore position
-
-            TxtPinIcon.Foreground = new SolidColorBrush(MediaColor.FromRgb(148, 163, 184));
-
-            BtnPin.ToolTip = "Fijar reproductor (evitar que se cierre automáticamente)";
-
-            BtnDrag.Visibility = Visibility.Collapsed;
-
-            BtnClose.Visibility = Visibility.Visible;
-
-
-
-            // Restore to default position (bottom-right corner near taskbar)
-
-            Left = _defaultLeft;
-
-            Top = _defaultTop;
-
-        }
-
-    }
-
-
-
-    private void BtnDrag_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-
-    {
-
-        // Allow the user to drag the pinned player to any position on screen
-
-        if (_isPinned)
-
-        {
-
-            DragMove();
-
-        }
-
-    }
-
-
-
     private async void BtnSpotifyHeart_Click(object sender, RoutedEventArgs e)
 
     {
 
         try
-
         {
+            var session = _mediaManager.GetCurrentSelectedSession();
+            bool isSpotifyApp = session != null && 
+                (session.DisplayName.Equals("Spotify", StringComparison.OrdinalIgnoreCase)
+                 || session.AppId.ToLowerInvariant().Contains("spotify"));
 
             // 1. Si la API oficial de Spotify está conectada:
-
             if (SpotifyService.Instance.IsConnected)
-
             {
-
                 string? trackId = _currentSpotifyTrackId;
-
                 if (string.IsNullOrEmpty(trackId))
-
                 {
-
-                    trackId = await SpotifyService.Instance.ResolveTrackIdAsync(_currentArtist, _currentTitle);
-
+                    if (isSpotifyApp)
+                    {
+                        var cur = await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
+                        trackId = cur?.Id;
+                    }
+                    else
+                    {
+                        trackId = await SpotifyService.Instance.ResolveTrackIdAsync(_currentArtist, _currentTitle, false);
+                    }
                     _currentSpotifyTrackId = trackId;
-
                 }
 
-
-
                 if (!string.IsNullOrEmpty(trackId))
-
                 {
-
                     bool targetState = !_isCurrentTrackLiked;
-
                     _isCurrentTrackLiked = targetState;
-
                     UpdateSpotifyHeartUI(_isCurrentTrackLiked);
 
-
-
                     var apiResult = await SpotifyService.Instance.ToggleTrackLikedAsync(trackId, !targetState);
-
                     if (apiResult.HasValue)
-
                     {
-
                         _isCurrentTrackLiked = apiResult.Value;
-
                         UpdateSpotifyHeartUI(_isCurrentTrackLiked);
 
                         if (!string.IsNullOrEmpty(_currentTrackKey))
-
                         {
-
                             if (_isCurrentTrackLiked)
-
                                 AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey);
-
                             else
-
                                 AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey);
-
                             AppSettings.Current.Save();
-
                         }
-
                         return;
-
                     }
-
                 }
-
             }
 
 
@@ -1784,19 +1739,100 @@ public partial class FlyoutWindow : Window
                 session ??= _mediaManager.GetCurrentSelectedSession();
 
                 bool isSpotifyApp = session != null && 
-
                     (session.DisplayName.Equals("Spotify", StringComparison.OrdinalIgnoreCase)
-
                      || session.AppId.ToLowerInvariant().Contains("spotify"));
 
+                if (!isSpotifyApp)
+                {
+                    IntPtr spotifyHwnd = FindSpotifyWindow();
+                    if (spotifyHwnd != IntPtr.Zero && (_currentTrackKey?.ToLowerInvariant().Contains("spotify") == true || session?.DisplayName?.ToLowerInvariant().Contains("spotify") == true))
+                    {
+                        isSpotifyApp = true;
+                    }
+                }
 
+                // ================================================================
+                // ENFOQUE DEDICADO PARA CUANDO EL AUDIO PROVIENE DE SPOTIFY
+                // ================================================================
+                if (isSpotifyApp)
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            BtnSpotifyHeart.Visibility = Visibility.Visible;
+                        }
+                    });
 
-                bool? liveLiked = null;
+                    bool? liveLiked = null;
 
+                    // A. Si la API oficial está conectada, obtener la pista EXACTA en reproducción (sin búsqueda)
+                    if (SpotifyService.Instance.IsConnected)
+                    {
+                        var playing = await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
+                        if (playing != null && !string.IsNullOrEmpty(playing.Id) && !token.IsCancellationRequested)
+                        {
+                            _currentSpotifyTrackId = playing.Id;
+                            liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(playing.Id);
+                            LogSpotifyDebug($"[SpotifyApp] Exact track {playing.Id} ('{playing.Title}') CheckIsLiked -> {liveLiked}");
 
+                            if (!string.IsNullOrEmpty(playing.ArtworkUrl))
+                            {
+                                Dispatcher.Invoke(() =>
+                                {
+                                    if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        ApplyResolvedArtwork(playing.ArtworkUrl, session);
+                                    }
+                                });
+                            }
+                        }
+                    }
 
-                // 1. Resolver coincidencia de pista en Spotify (motor inteligente estilo radio)
-                var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(_currentArtist, _currentTitle);
+                    // B. Si la API no devolvió estado 'liked' o no está conectada, consultar directamente la app de Spotify mediante UI Automation
+                    if (!liveLiked.HasValue && !token.IsCancellationRequested)
+                    {
+                        liveLiked = CheckSpotifyLiveLikedStatus();
+                        LogSpotifyDebug($"[SpotifyApp] UI Automation live liked status -> {liveLiked}");
+                    }
+
+                    // C. Aplicar el estado a la interfaz
+                    if (!token.IsCancellationRequested)
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                BtnSpotifyHeart.Visibility = Visibility.Visible;
+                                bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
+                                _isCurrentTrackLiked = liveLiked ?? isLocallyLiked;
+                                UpdateSpotifyHeartUI(_isCurrentTrackLiked);
+
+                                if (!string.IsNullOrEmpty(_currentTrackKey))
+                                {
+                                    if (_isCurrentTrackLiked)
+                                    {
+                                        if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
+                                            AppSettings.Current.Save();
+                                    }
+                                    else if (liveLiked.HasValue && !liveLiked.Value)
+                                    {
+                                        if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
+                                            AppSettings.Current.Save();
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    return;
+                }
+
+                // ================================================================
+                // ENFOQUE PARA FUENTES EXTERNAS (YouTube, Edge, Chrome, VLC, Radio, etc.)
+                // ================================================================
+                bool? externalLiveLiked = null;
+                var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(_currentArtist, _currentTitle, false);
                 if (details != null && !string.IsNullOrEmpty(details.Id) && !token.IsCancellationRequested)
                 {
                     _currentSpotifyTrackId = details.Id;
@@ -1815,7 +1851,7 @@ public partial class FlyoutWindow : Window
 
                     if (SpotifyService.Instance.IsConnected)
                     {
-                        liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(details.Id);
+                        externalLiveLiked = await SpotifyService.Instance.CheckIsLikedAsync(details.Id);
                     }
 
                     // Coincidencia confirmada en Spotify: mostrar botón de corazón
@@ -1824,18 +1860,22 @@ public partial class FlyoutWindow : Window
                         if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
                         {
                             BtnSpotifyHeart.Visibility = Visibility.Visible;
-                            _isCurrentTrackLiked = liveLiked ?? (AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey));
+                            bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
+                            _isCurrentTrackLiked = externalLiveLiked ?? isLocallyLiked;
                             UpdateSpotifyHeartUI(_isCurrentTrackLiked);
 
-                            if (_isCurrentTrackLiked)
+                            if (!string.IsNullOrEmpty(_currentTrackKey))
                             {
-                                if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
-                                    AppSettings.Current.Save();
-                            }
-                            else if (liveLiked.HasValue && !liveLiked.Value)
-                            {
-                                if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
-                                    AppSettings.Current.Save();
+                                if (_isCurrentTrackLiked)
+                                {
+                                    if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
+                                        AppSettings.Current.Save();
+                                }
+                                else if (externalLiveLiked.HasValue && !externalLiveLiked.Value)
+                                {
+                                    if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
+                                        AppSettings.Current.Save();
+                                }
                             }
                         }
                     });
@@ -1856,64 +1896,6 @@ public partial class FlyoutWindow : Window
                             }
                         }
                     });
-                }
-
-
-
-                // 2. Si no hay API o no devolvió resultado, fallback a UI Automation para la app local de Spotify
-
-                if (isSpotifyApp && !liveLiked.HasValue && !token.IsCancellationRequested)
-
-                {
-
-                    liveLiked = CheckSpotifyLiveLikedStatus();
-
-                    if (liveLiked.HasValue && !token.IsCancellationRequested)
-
-                    {
-
-                        Dispatcher.Invoke(() =>
-
-                        {
-
-                            if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-
-                            {
-
-                                BtnSpotifyHeart.Visibility = Visibility.Visible;
-
-                                _isCurrentTrackLiked = liveLiked.Value;
-
-                                UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-
-
-                                if (_isCurrentTrackLiked)
-
-                                {
-
-                                    if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
-
-                                        AppSettings.Current.Save();
-
-                                }
-
-                                else
-
-                                {
-
-                                    if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
-
-                                        AppSettings.Current.Save();
-
-                                }
-
-                            }
-
-                        });
-
-                    }
-
                 }
 
             }
@@ -2314,137 +2296,92 @@ public partial class FlyoutWindow : Window
 
 
             var elements = root.FindAll(TreeScope.Descendants, cond);
-
             LogSpotifyDebug($"CheckSpotifyLiveLikedStatus: scanned {elements.Count} elements in Spotify (hwnd: {spotifyHwnd}).");
 
-
+            RECT winRect = default;
+            bool hasWinRect = spotifyHwnd != IntPtr.Zero && GetWindowRect(spotifyHwnd, out winRect);
+            double bottomBarThreshold = hasWinRect ? (winRect.Bottom - 160) : 0;
 
             bool? lastCandidateStatus = null;
 
-
-
             foreach (AutomationElement el in elements)
-
             {
-
                 try
-
                 {
-
                     string name = (el.Current.Name ?? string.Empty).Trim();
-
                     string help = (el.Current.HelpText ?? string.Empty).Trim();
-
                     string itemStatus = (el.Current.ItemStatus ?? string.Empty).Trim();
-
                     string autoId = (el.Current.AutomationId ?? string.Empty).Trim();
-
                     string ctype = el.Current.ControlType.ProgrammaticName;
 
-
-
                     if (!string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(help) || !string.IsNullOrEmpty(autoId))
-
                     {
-
                         LogSpotifyDebug($"[UIA] {ctype} Name='{name}' Help='{help}' AutoId='{autoId}' Status='{itemStatus}'");
-
                     }
 
-
-
                     if (string.IsNullOrEmpty(name) && string.IsNullOrEmpty(help) && string.IsNullOrEmpty(autoId))
-
                         continue;
-
-
 
                     // 1. Skip sidebar / navigation / playlist items that aren't the current track's button
-
                     if (IsSidebarOrNavigationButton(name, autoId))
-
                         continue;
-
-
 
                     // 2. Is this control a candidate for saving/liking the track?
-
                     if (!IsTrackLikeButtonCandidate(name, help, autoId))
-
                         continue;
-
-
 
                     LogSpotifyDebug($"Track like candidate found: Name='{name}', Help='{help}', AutoId='{autoId}', Status='{itemStatus}'");
 
-
+                    bool isPlayerBar = false;
+                    try
+                    {
+                        if (hasWinRect)
+                        {
+                            var r = el.Current.BoundingRectangle;
+                            if (r.Top >= bottomBarThreshold && r.Left <= (winRect.Left + 600))
+                            {
+                                isPlayerBar = true;
+                            }
+                        }
+                    }
+                    catch { }
 
                     // 3. Check TogglePattern if available
-
                     if (el.TryGetCurrentPattern(TogglePattern.Pattern, out object? pat) && pat is TogglePattern toggle)
-
                     {
-
                         if (toggle.Current.ToggleState == ToggleState.On)
-
                         {
-
-                            LogSpotifyDebug("ToggleState is ON -> LIKED");
-
+                            LogSpotifyDebug($"ToggleState is ON -> LIKED (PlayerBar: {isPlayerBar})");
                             return true;
-
                         }
 
                         if (toggle.Current.ToggleState == ToggleState.Off)
-
                         {
-
-                            LogSpotifyDebug("ToggleState is OFF -> NOT LIKED");
-
+                            LogSpotifyDebug($"ToggleState is OFF -> NOT LIKED (PlayerBar: {isPlayerBar})");
+                            if (isPlayerBar) return false;
                             lastCandidateStatus = false;
-
                             continue;
-
                         }
-
                     }
-
-
 
                     string combined = $"{name} {help}".Trim();
 
-
-
                     // Check for Liked indicators first (priority)
-
                     if (MatchesLikedText(combined, itemStatus))
-
                     {
-
-                        LogSpotifyDebug($"MatchesLikedText matched for '{combined}' -> LIKED");
-
+                        LogSpotifyDebug($"MatchesLikedText matched for '{combined}' -> LIKED (PlayerBar: {isPlayerBar})");
                         return true;
-
                     }
-
-
 
                     // Check for Unliked indicators
-
                     if (MatchesUnlikedText(combined, itemStatus))
-
                     {
-
-                        LogSpotifyDebug($"MatchesUnlikedText matched for '{combined}' -> NOT LIKED candidate");
-
+                        LogSpotifyDebug($"MatchesUnlikedText matched for '{combined}' -> NOT LIKED candidate (PlayerBar: {isPlayerBar})");
+                        if (isPlayerBar) return false;
                         lastCandidateStatus = false;
-
                     }
-
                 }
-
                 catch { }
-
             }
 
 
@@ -2612,35 +2549,23 @@ public partial class FlyoutWindow : Window
 
 
         // Spanish:
-
         // "Agregado a playlist", "Agregada a playlist", "Añadida a...", "Guardada en...",
-
-        // "En Tus me gusta", "Quitar de Tus me gusta", "Eliminar de...", "Ya no me gusta", etc.
-
+        // "En Tus me gusta", "Quitar de Tus me gusta", "Eliminar de...", "Ya no me gusta", "En tu biblioteca", etc.
         if (t.Contains("agregad") || t.Contains("añadid") ||
-
             t.Contains("guardad") || t.Contains("eliminar") || t.Contains("quitar") ||
-
             t.Contains("ya no me gusta") ||
-
             t.Contains("en tus me gusta") ||
-
             t.Contains("en canciones que te gustan") ||
-
-            t.Contains("en tus canciones favoritas"))
-
+            t.Contains("en tus canciones favoritas") ||
+            t.Contains("en tu biblioteca") ||
+            t.Contains("en tu biblioteca musical"))
             return true;
 
-
-
         // English:
-
-        // "Added to playlist", "Added to Your Library", "Saved to Your Library", "Remove from Your Library", "Liked"
-
+        // "Added to playlist", "Added to Your Library", "Saved to Your Library", "Remove from Your Library", "Liked", "In your library"
         if (t.Contains("added") || t.Contains("saved") || t.Contains("remove") ||
-
+            t.Contains("in your library") ||
             t.Contains("liked") || t.Equals("liked"))
-
             return true;
 
 
@@ -2727,7 +2652,7 @@ public partial class FlyoutWindow : Window
 
     {
 
-        WpfApplication.Current.Shutdown();
+        HideFlyout();
 
     }
 

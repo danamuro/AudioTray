@@ -483,14 +483,22 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Footer button -->
-                <Button Grid.Row="2"
-                        Content="Listo"
-                        HorizontalAlignment="Right"
-                        Width="84" Height="28"
-                        Style="{StaticResource SettingsOptionBtn}"
-                        Margin="0,8,0,0"
-                        Click="BtnClose_Click"/>
+                <!-- Footer buttons -->
+                <DockPanel Grid.Row="2" Margin="0,8,0,0" LastChildFill="False">
+                    <Button Content="Salir de AudioTray"
+                            DockPanel.Dock="Left"
+                            Height="28" Padding="12,2"
+                            Style="{StaticResource SettingsOptionBtn}"
+                            Foreground="#F87171"
+                            BorderBrush="#40F87171"
+                            Click="BtnExitApp_Click"
+                            ToolTip="Cerrar el servicio y salir completamente de AudioTray"/>
+                    <Button Content="Listo"
+                            DockPanel.Dock="Right"
+                            Width="84" Height="28"
+                            Style="{StaticResource SettingsOptionBtn}"
+                            Click="BtnClose_Click"/>
+                </DockPanel>
             </Grid>
         </Border>
     </Grid>

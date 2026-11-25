@@ -998,7 +998,48 @@ public class SpotifyService
     /// Primero comprueba la reproducción activa directa de Spotify (si el usuario está conectado);
     /// si no coincide, utiliza el buscador oficial de Spotify con el motor de 4 niveles y puntuación de radio.
     /// </summary>
-    public async Task<SpotifyTrackDetails?> ResolveTrackDetailsAsync(string? artist, string? title)
+    /// <summary>
+    /// Consulta directamente /v1/me/player/currently-playing para obtener la pista exacta que Spotify está reproduciendo actualmente.
+    /// </summary>
+    public async Task<SpotifyTrackDetails?> GetCurrentlyPlayingTrackAsync()
+    {
+        if (!IsConnected) return null;
+        string? userToken = await GetValidAccessTokenAsync();
+        if (string.IsNullOrEmpty(userToken)) return null;
+
+        try
+        {
+            using var curReq = new HttpRequestMessage(HttpMethod.Get, $"{BaseApiUrl}/me/player/currently-playing");
+            curReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
+
+            var curResp = await _http.SendAsync(curReq);
+            if (curResp.StatusCode == HttpStatusCode.OK)
+            {
+                var curJson = await curResp.Content.ReadAsStringAsync();
+                using var curDoc = JsonDocument.Parse(curJson);
+                if (curDoc.RootElement.TryGetProperty("item", out var itemEl) && itemEl.ValueKind == JsonValueKind.Object)
+                {
+                    var playingDetails = ParseTrackDetails(itemEl);
+                    if (playingDetails != null && !string.IsNullOrEmpty(playingDetails.Id))
+                    {
+                        return playingDetails;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] GetCurrentlyPlayingTrackAsync error: {ex.Message}");
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Resuelve los detalles completos de una pista (ID oficial de Spotify y URL de carátula en alta resolución).
+    /// Si isSpotifySource es true, se prioriza la reproducción activa y se omite la búsqueda global para evitar
+    /// discrepancias de versión que causan falsos negativos en favoritos.
+    /// </summary>
+    public async Task<SpotifyTrackDetails?> ResolveTrackDetailsAsync(string? artist, string? title, bool isSpotifySource = false)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;
 
@@ -1006,6 +1047,27 @@ public class SpotifyService
         if (_trackDetailsCache.TryGetValue(cacheKey, out var cached))
         {
             return cached;
+        }
+
+        // Si la fuente del audio es la propia aplicación de Spotify:
+        if (isSpotifySource)
+        {
+            if (IsConnected)
+            {
+                var curPlaying = await GetCurrentlyPlayingTrackAsync();
+                if (curPlaying != null && !string.IsNullOrEmpty(curPlaying.Id))
+                {
+                    SaveToCache(cacheKey, curPlaying);
+                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Spotify source exact match via currently-playing: {curPlaying.Id} ('{curPlaying.Title}')");
+                    return curPlaying;
+                }
+            }
+
+            // Cuando el audio viene de Spotify y la API no tiene la pista activa o no está conectada,
+            // NO se debe ejecutar la búsqueda dinámica global del catálogo, ya que puede resolver un ID
+            // distinto (single, remasterización, reedición) que rompería la comprobación de canciones favoritas.
+            FlyoutWindow.LogSpotifyDebug("[SpotifyService] Spotify source active: skipping global search to avoid track ID mismatch.");
+            return null;
         }
 
         // Limpiar título y artista usando el motor musical de radio
@@ -1017,42 +1079,18 @@ public class SpotifyService
             // 1. Si el usuario tiene sesión conectada en Spotify, consultar /v1/me/player/currently-playing
             if (IsConnected)
             {
-                string? userToken = await GetValidAccessTokenAsync();
-                if (!string.IsNullOrEmpty(userToken))
+                var curPlaying = await GetCurrentlyPlayingTrackAsync();
+                if (curPlaying != null && !string.IsNullOrEmpty(curPlaying.Id))
                 {
-                    try
+                    string curTitle = CleanMusicText(curPlaying.Title ?? string.Empty);
+                    string curArtist = (curPlaying.Artist ?? string.Empty).Trim();
+                    if (curTitle.Contains(cleanTitle, StringComparison.OrdinalIgnoreCase) ||
+                        cleanTitle.Contains(curTitle, StringComparison.OrdinalIgnoreCase))
                     {
-                        using var curReq = new HttpRequestMessage(HttpMethod.Get, $"{BaseApiUrl}/me/player/currently-playing");
-                        curReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
-
-                        var curResp = await _http.SendAsync(curReq);
-                        if (curResp.StatusCode == HttpStatusCode.OK)
-                        {
-                            var curJson = await curResp.Content.ReadAsStringAsync();
-                            using var curDoc = JsonDocument.Parse(curJson);
-                            if (curDoc.RootElement.TryGetProperty("item", out var itemEl) && itemEl.ValueKind == JsonValueKind.Object)
-                            {
-                                var playingDetails = ParseTrackDetails(itemEl);
-                                if (playingDetails != null && !string.IsNullOrEmpty(playingDetails.Id))
-                                {
-                                    if (IsExactOrCloseMatch(itemEl, cleanTitle, cleanArtist))
-                                    {
-                                        SaveToCache(cacheKey, playingDetails);
-                                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Resolved via currently-playing: {playingDetails.Id} ('{playingDetails.Title}')");
-                                        return playingDetails;
-                                    }
-
-                                    // Si la fuente activa es Spotify mismo, usar la pista activa directa
-                                    if (!string.IsNullOrEmpty(artist) && artist.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        SaveToCache(cacheKey, playingDetails);
-                                        return playingDetails;
-                                    }
-                                }
-                            }
-                        }
+                        SaveToCache(cacheKey, curPlaying);
+                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Resolved via currently-playing: {curPlaying.Id} ('{curPlaying.Title}')");
+                        return curPlaying;
                     }
-                    catch { }
                 }
             }
 
@@ -1244,9 +1282,9 @@ public class SpotifyService
     /// <summary>
     /// Resuelve el ID de Spotify de la pista dada.
     /// </summary>
-    public async Task<string?> ResolveTrackIdAsync(string? artist, string? title)
+    public async Task<string?> ResolveTrackIdAsync(string? artist, string? title, bool isSpotifySource = false)
     {
-        var details = await ResolveTrackDetailsAsync(artist, title);
+        var details = await ResolveTrackDetailsAsync(artist, title, isSpotifySource);
         return details?.Id;
     }
 
@@ -1256,7 +1294,7 @@ public class SpotifyService
 
     /// <summary>
     /// Consulta a la API si la pista está en los favoritos del usuario (Canciones que te gustan).
-    /// Utiliza el endpoint oficial unificado /v1/me/library/contains.
+    /// Comprueba prioritariamente /v1/me/tracks/contains (Liked Songs oficial) y /v1/me/library/contains.
     /// </summary>
     public async Task<bool?> CheckIsLikedAsync(string trackId)
     {
@@ -1267,42 +1305,58 @@ public class SpotifyService
 
         try
         {
-            string uri = trackId.StartsWith("spotify:track:") ? trackId : $"spotify:track:{trackId}";
-            string url = $"{BaseApiUrl}/me/library/contains?uris={Uri.EscapeDataString(uri)}";
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            string rawId = trackId.Replace("spotify:track:", "").Trim();
+            string uri = $"spotify:track:{rawId}";
 
-            var resp = await _http.SendAsync(req);
-            if (resp.IsSuccessStatusCode)
+            bool anyEndpointResponded = false;
+
+            // 1. Endpoint oficial de Canciones que te gustan (Saved Tracks / Liked Songs): /v1/me/tracks/contains
+            try
             {
-                var json = await resp.Content.ReadAsStringAsync();
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
+                string tracksUrl = $"{BaseApiUrl}/me/tracks/contains?ids={Uri.EscapeDataString(rawId)}";
+                using var trkReq = new HttpRequestMessage(HttpMethod.Get, tracksUrl);
+                trkReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var trkResp = await _http.SendAsync(trkReq);
+                if (trkResp.IsSuccessStatusCode)
                 {
-                    bool isLiked = doc.RootElement[0].GetBoolean();
-                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains result: {isLiked} for {uri}");
-                    return isLiked;
-                }
-            }
-            else
-            {
-                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains returned {(int)resp.StatusCode} {resp.StatusCode}, trying legacy fallback");
-                string rawId = trackId.Replace("spotify:track:", "");
-                string legacyUrl = $"{BaseApiUrl}/me/tracks/contains?ids={Uri.EscapeDataString(rawId)}";
-                using var legReq = new HttpRequestMessage(HttpMethod.Get, legacyUrl);
-                legReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                var legResp = await _http.SendAsync(legReq);
-                if (legResp.IsSuccessStatusCode)
-                {
-                    var json = await legResp.Content.ReadAsStringAsync();
+                    anyEndpointResponded = true;
+                    var json = await trkResp.Content.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
                     {
                         bool isLiked = doc.RootElement[0].GetBoolean();
-                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] legacy /me/tracks/contains result: {isLiked}");
-                        return isLiked;
+                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks/contains result: {isLiked} for {rawId}");
+                        if (isLiked) return true;
                     }
                 }
+            }
+            catch { }
+
+            // 2. Endpoint unificado de biblioteca /v1/me/library/contains (botón Plus de biblioteca)
+            try
+            {
+                string libUrl = $"{BaseApiUrl}/me/library/contains?uris={Uri.EscapeDataString(uri)}";
+                using var libReq = new HttpRequestMessage(HttpMethod.Get, libUrl);
+                libReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var libResp = await _http.SendAsync(libReq);
+                if (libResp.IsSuccessStatusCode)
+                {
+                    anyEndpointResponded = true;
+                    var json = await libResp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
+                    {
+                        bool isLiked = doc.RootElement[0].GetBoolean();
+                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains result: {isLiked} for {uri}");
+                        if (isLiked) return true;
+                    }
+                }
+            }
+            catch { }
+
+            if (anyEndpointResponded)
+            {
+                return false;
             }
         }
         catch (Exception ex)
@@ -1314,7 +1368,7 @@ public class SpotifyService
     }
 
     /// <summary>
-    /// Agrega o elimina la pista de favoritos en Spotify usando el endpoint /v1/me/library.
+    /// Agrega o elimina la pista de favoritos en Spotify usando los endpoints /v1/me/tracks y /v1/me/library.
     /// Devuelve el nuevo estado de 'liked' si fue exitoso, o null si falló.
     /// </summary>
     public async Task<bool?> ToggleTrackLikedAsync(string trackId, bool currentLiked)
@@ -1328,31 +1382,44 @@ public class SpotifyService
         {
             bool newLikedState = !currentLiked;
             var method = newLikedState ? HttpMethod.Put : HttpMethod.Delete;
-            string uri = trackId.StartsWith("spotify:track:") ? trackId : $"spotify:track:{trackId}";
-            string url = $"{BaseApiUrl}/me/library?uris={Uri.EscapeDataString(uri)}";
+            string rawId = trackId.Replace("spotify:track:", "").Trim();
+            string uri = $"spotify:track:{rawId}";
 
-            using var req = new HttpRequestMessage(method, url);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            bool success = false;
 
-            var resp = await _http.SendAsync(req);
-            if (resp.IsSuccessStatusCode)
+            // 1. Sincronizar en Canciones que te gustan (Saved Tracks)
+            try
             {
-                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} succeeded -> newLikedState={newLikedState}");
-                return newLikedState;
-            }
-            else
-            {
-                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} returned {(int)resp.StatusCode}, trying legacy fallback");
-                string rawId = trackId.Replace("spotify:track:", "");
                 string legacyUrl = $"{BaseApiUrl}/me/tracks?ids={Uri.EscapeDataString(rawId)}";
                 using var legReq = new HttpRequestMessage(method, legacyUrl);
                 legReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 var legResp = await _http.SendAsync(legReq);
                 if (legResp.IsSuccessStatusCode)
                 {
-                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] legacy /me/tracks {method} succeeded -> newLikedState={newLikedState}");
-                    return newLikedState;
+                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks {method} succeeded -> newLikedState={newLikedState}");
+                    success = true;
                 }
+            }
+            catch { }
+
+            // 2. Sincronizar en Biblioteca (Plus button)
+            try
+            {
+                string url = $"{BaseApiUrl}/me/library?uris={Uri.EscapeDataString(uri)}";
+                using var req = new HttpRequestMessage(method, url);
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var resp = await _http.SendAsync(req);
+                if (resp.IsSuccessStatusCode)
+                {
+                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} succeeded -> newLikedState={newLikedState}");
+                    success = true;
+                }
+            }
+            catch { }
+
+            if (success)
+            {
+                return newLikedState;
             }
         }
         catch (Exception ex)

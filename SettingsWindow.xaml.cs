@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        Icon = IconHelper.CreateAppIconImage(64);
         HighlightCurrentSelection();
         UpdateWidgetToggleUI();
         UpdateHoverToggleUI();
@@ -264,6 +265,11 @@ public partial class SettingsWindow : Window
     private void BtnClose_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    private void BtnExitApp_Click(object sender, RoutedEventArgs e)
+    {
+        System.Windows.Application.Current.Shutdown();
     }
 
     private void InitSpotifyUI()

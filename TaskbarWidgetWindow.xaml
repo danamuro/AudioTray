@@ -104,7 +104,9 @@
 
             BorderThickness="1"
 
-            Cursor="Arrow">
+            Cursor="Hand"
+
+            MouseLeftButtonUp="Header_MouseLeftButtonUp">
 
         <Border.Triggers>
 
@@ -144,7 +146,7 @@
                   MouseEnter="ArtGrid_MouseEnter"
                   MouseLeave="ArtGrid_MouseLeave"
                   MouseLeftButtonUp="Header_MouseLeftButtonUp"
-                  ToolTip="Clic para abrir controles detallados">
+                  ToolTip="Clic para abrir u ocultar reproductor">
                 <Rectangle RadiusX="5" RadiusY="5" Fill="#2E2B38"/>
                 <Rectangle x:Name="ArtRect" RadiusX="5" RadiusY="5"
                            RenderOptions.BitmapScalingMode="HighQuality">
@@ -250,7 +252,8 @@
             <StackPanel x:Name="ControlsPanel"
                         Grid.Column="2"
                         Orientation="Horizontal"
-                        VerticalAlignment="Center">
+                        VerticalAlignment="Center"
+                        Cursor="Arrow">
 
                 
 

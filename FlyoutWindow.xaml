@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AudioTray"
-        Width="410" Height="200"
+        Width="375" Height="178"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -29,7 +29,7 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="18">
+                                CornerRadius="100">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -59,9 +59,9 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="border"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="22">
+                                CornerRadius="100">
                             <Border.Effect>
-                                <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.35" Direction="270" Color="#000000"/>
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="1.5" Opacity="0.3" Direction="270" Color="#000000"/>
                             </Border.Effect>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
@@ -176,12 +176,12 @@
     </Window.Resources>
 
     <!-- Outer card container with Windows 11 rounded corners and soft shadow -->
-    <Grid Margin="12">
+    <Grid Margin="10">
         <!-- Shadow Layer: background matches card curvature with no sharp bleed -->
         <Border CornerRadius="20"
                 Background="#20000000">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.65" Direction="270" Color="#000000"/>
+                <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.5" Direction="270" Color="#000000"/>
             </Border.Effect>
         </Border>
 
@@ -234,7 +234,7 @@
                 </Border>
 
                 <!-- LAYER 4: Foreground Content -->
-                <Grid Margin="14,12,14,14">
+                <Grid Margin="14,13,14,13">
                     <Grid.RowDefinitions>
                         <!-- Row 0: Top Bar with Source Switcher & Actions -->
                         <RowDefinition Height="Auto"/>
@@ -242,8 +242,8 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Top Bar: Multi-Source Switcher Pills + Pin + Close -->
-                    <Grid x:Name="TopBarGrid" Grid.Row="0" Margin="0,0,0,10">
+                    <!-- Top Bar: Multi-Source Switcher Pills + Actions -->
+                    <Grid x:Name="TopBarGrid" Grid.Row="0" Margin="0,0,0,13">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -302,44 +302,14 @@
                                            VerticalAlignment="Center"/>
                             </Button>
 
-                            <!-- Pin / Keep Open Button -->
-                            <Button x:Name="BtnPin"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    Width="24" Height="24"
-                                    Margin="2,0,2,0"
-                                    Click="BtnPin_Click"
-                                    ToolTip="Fijar reproductor (evitar que se cierre automáticamente)">
-                                <TextBlock x:Name="TxtPinIcon"
-                                           Text="&#xE718;"
-                                           FontFamily="Segoe MDL2 Assets"
-                                           FontSize="12"
-                                           Foreground="#94A3B8"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"/>
-                            </Button>
 
-                            <!-- Drag Handle Button (visible only when pinned) -->
-                            <Button x:Name="BtnDrag"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    Width="24" Height="24"
-                                    Margin="2,0,0,0"
-                                    Visibility="Collapsed"
-                                    Cursor="SizeAll"
-                                    PreviewMouseLeftButtonDown="BtnDrag_MouseLeftButtonDown"
-                                    ToolTip="Arrastrar reproductor a otra posición">
-                                <Viewbox Width="8" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <Path Fill="#94A3B8" Stretch="Fill"
-                                          Data="M0,0 H2 V2 H0Z M4,0 H6 V2 H4Z M0,5 H2 V7 H0Z M4,5 H6 V7 H4Z M0,10 H2 V12 H0Z M4,10 H6 V12 H4Z"/>
-                                </Viewbox>
-                            </Button>
-
-                            <!-- Close / Exit App Button (hidden when pinned) -->
+                            <!-- Close / Hide Flyout Button -->
                             <Button x:Name="BtnClose"
                                     Style="{StaticResource SubtleButtonStyle}"
                                     Width="24" Height="24"
                                     Margin="2,0,0,0"
                                     Click="BtnCloseApp_Click"
-                                    ToolTip="Cerrar AudioTray">
+                                    ToolTip="Cerrar reproductor">
                                 <Viewbox Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Path Stroke="#A0A0B2" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           Data="M 1,1 L 11,11 M 11,1 L 1,11"/>
@@ -348,14 +318,14 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Main Media Info & Controls Row -->
-                    <Grid Grid.Row="1">
+                    <!-- Main Media Info & Controls Row: 2 Columns aligned with Album Art -->
+                    <Grid Grid.Row="1" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="90"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Album Artwork / Fallback with Fluent Corners & Shadow -->
+                        <!-- Column 0: Album Artwork with Fluent Corners & Shadow -->
                         <Grid Grid.Column="0"
                               Width="90" Height="90"
                               VerticalAlignment="Center"
@@ -378,17 +348,19 @@
                                        Fill="Transparent"/>
                         </Grid>
 
-                        <!-- Song Info & Controls -->
-                        <Grid Grid.Column="1" Margin="14,0,0,0">
+                        <!-- Column 1: Two Rows (Row 0: Texts, Row 1: Controls) aligned with Album Art -->
+                        <Grid Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
                             <Grid.RowDefinitions>
+                                <!-- Row 0: Texts (Title & Artist) -->
                                 <RowDefinition Height="Auto"/>
+                                <!-- Row 1: Media Controls -->
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
 
+                            <!-- Row 0: Title & Artist Texts -->
                             <StackPanel x:Name="TrackInfoPanel"
                                         Grid.Row="0"
-                                        Grid.RowSpan="2"
+                                        VerticalAlignment="Center"
                                         Background="Transparent"
                                         Cursor="Arrow">
                                 <!-- Song Title -->
@@ -397,8 +369,7 @@
                                            FontSize="14"
                                            FontWeight="SemiBold"
                                            Foreground="#F8FAFC"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center"/>
+                                           TextTrimming="CharacterEllipsis"/>
 
                                 <!-- Artist / Album Name -->
                                 <TextBlock x:Name="TxtArtist"
@@ -409,10 +380,10 @@
                                            TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
 
-                            <!-- Media Controls (Stop, Previous, Play/Pause, Next, Spotify Heart) -->
-                            <Grid Grid.Row="2"
-                                  VerticalAlignment="Bottom"
-                                  Margin="0,8,0,2">
+                            <!-- Row 1: Media Controls (Stop, Previous, Play/Pause, Next, Spotify Heart) -->
+                            <Grid Grid.Row="1"
+                                  VerticalAlignment="Center"
+                                  Margin="0,12,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -426,13 +397,13 @@
                                             VerticalAlignment="Center">
                                     <Button x:Name="BtnStop"
                                             Style="{StaticResource MediaButtonStyle}"
-                                            Width="32" Height="32"
-                                            Margin="0,0,10,0"
+                                            Width="28" Height="28"
+                                            Margin="0,0,8,0"
                                             VerticalAlignment="Center"
                                             Click="BtnStop_Click"
                                             ToolTip="Detener y quitar fuente (Stop)">
-                                        <Viewbox Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Rectangle Fill="#F1F5F9" Width="11" Height="11" RadiusX="1.5" RadiusY="1.5"/>
+                                        <Viewbox Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Rectangle Fill="#F1F5F9" Width="10" Height="10" RadiusX="1.5" RadiusY="1.5"/>
                                         </Viewbox>
                                     </Button>
                                 </StackPanel>
@@ -446,11 +417,11 @@
                                     <!-- Previous Track Button -->
                                     <Button x:Name="BtnPrev"
                                             Style="{StaticResource MediaButtonStyle}"
-                                            Width="36" Height="36"
+                                            Width="30" Height="30"
                                             VerticalAlignment="Center"
                                             Click="BtnPrev_Click"
                                             ToolTip="Anterior">
-                                        <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <Path Fill="#F1F5F9" 
                                                   Data="M 5,5 H 7.5 V 19 H 5 Z M 19,5 L 8.5,12 L 19,19 Z" 
                                                   Stretch="Uniform" 
@@ -462,13 +433,13 @@
                                     <!-- Play / Pause Button -->
                                     <Button x:Name="BtnPlayPause"
                                             Style="{StaticResource PlayButtonStyle}"
-                                            Width="44" Height="44"
+                                            Width="36" Height="36"
                                             VerticalAlignment="Center"
-                                            Margin="14,0,14,0"
+                                            Margin="10,0,10,0"
                                             Click="BtnPlayPause_Click"
                                             ToolTip="Reproducir / Pausar">
                                         <Viewbox x:Name="VbPlayPause" 
-                                                 Width="18" Height="18" 
+                                                 Width="14" Height="14" 
                                                  HorizontalAlignment="Center" 
                                                  VerticalAlignment="Center" 
                                                  Margin="1.5,0,0,0">
@@ -484,11 +455,11 @@
                                     <!-- Next Track Button -->
                                     <Button x:Name="BtnNext"
                                             Style="{StaticResource MediaButtonStyle}"
-                                            Width="36" Height="36"
+                                            Width="30" Height="30"
                                             VerticalAlignment="Center"
                                             Click="BtnNext_Click"
                                             ToolTip="Siguiente">
-                                        <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <Path Fill="#F1F5F9" 
                                                   Data="M 5,5 L 15.5,12 L 5,19 Z M 16.5,5 H 19 V 19 H 16.5 Z" 
                                                   Stretch="Uniform" 
@@ -498,22 +469,22 @@
                                     </Button>
                                 </StackPanel>
 
-                                <!-- Right Auxiliary: Spotify Favorite / Save Song Button -->
+                                <!-- Right Auxiliary: Spotify Favorite / Save Song Button (Circular Glass Style) -->
                                 <StackPanel Grid.Column="2"
                                             Orientation="Horizontal"
                                             HorizontalAlignment="Left"
                                             VerticalAlignment="Center">
                                     <Button x:Name="BtnSpotifyHeart"
-                                            Style="{StaticResource SubtleButtonStyle}"
-                                            Width="32" Height="32"
-                                            Margin="10,0,0,0"
+                                            Style="{StaticResource MediaButtonStyle}"
+                                            Width="28" Height="28"
+                                            Margin="8,0,0,0"
                                             VerticalAlignment="Center"
                                             Visibility="Collapsed"
                                             Click="BtnSpotifyHeart_Click"
                                             MouseEnter="BtnSpotifyHeart_MouseEnter"
                                             MouseLeave="BtnSpotifyHeart_MouseLeave"
                                             ToolTip="Guardar en tus canciones favoritas de Spotify (Shift+Alt+B)">
-                                        <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <Path x:Name="PathHeart"
                                                   Fill="Transparent"
                                                   Stroke="#CBD5E1"
