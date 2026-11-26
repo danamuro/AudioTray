@@ -1187,11 +1187,7 @@ public partial class FlyoutWindow : Window
         _ = _mediaManager.RefreshAllSessionsAsync();
         _hoverCheckTimer.Start();
 
-        if (!string.IsNullOrEmpty(_currentTrackKey))
-        {
-            var sel = _mediaManager.GetCurrentSelectedSession();
-            TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
-        }
+        RefreshSpotifyStateOnOpen();
     }
 
     public void ShowFlyout()
@@ -1223,18 +1219,34 @@ public partial class FlyoutWindow : Window
 
         _hoverCheckTimer.Start();
 
+        RefreshSpotifyStateOnOpen();
 
+    }
 
-        if (!string.IsNullOrEmpty(_currentTrackKey))
+    private void RefreshSpotifyStateOnOpen()
+    {
+        if (string.IsNullOrEmpty(_currentTrackKey)) return;
 
+        // Si ya tenemos el trackId resuelto y el estado liked en caché vigente (o la API está en cooldown),
+        // evitar llamadas redundantes a la API de Spotify al simplemente abrir el flyout.
+        if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
         {
+            var cachedLiked = SpotifyService.Instance.TryGetCachedLikedStatus(_currentSpotifyTrackId);
+            if (cachedLiked.HasValue)
+            {
+                _isCurrentTrackLiked = cachedLiked.Value;
+                UpdateSpotifyHeartUI(_isCurrentTrackLiked);
+                return;
+            }
 
-            var sel = _mediaManager.GetCurrentSelectedSession();
-
-            TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
-
+            if (SpotifyService.Instance.IsApiRateLimited)
+            {
+                return;
+            }
         }
 
+        var sel = _mediaManager.GetCurrentSelectedSession();
+        TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
     }
 
 
@@ -1742,6 +1754,8 @@ public partial class FlyoutWindow : Window
                     (session.DisplayName.Equals("Spotify", StringComparison.OrdinalIgnoreCase)
                      || session.AppId.ToLowerInvariant().Contains("spotify"));
 
+                LogSpotifyDebug($"[TriggerLive] app='{session?.DisplayName}' isSpotifyApp={isSpotifyApp} artist='{_currentArtist}' title='{_currentTitle}'");
+
                 if (!isSpotifyApp)
                 {
                     IntPtr spotifyHwnd = FindSpotifyWindow();
@@ -1766,25 +1780,40 @@ public partial class FlyoutWindow : Window
 
                     bool? liveLiked = null;
 
-                    // A. Si la API oficial está conectada, obtener la pista EXACTA en reproducción (sin búsqueda)
+                    // A. Si la API oficial está conectada, usar caché si existe o obtener la pista EXACTA en reproducción
                     if (SpotifyService.Instance.IsConnected)
                     {
-                        var playing = await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
-                        if (playing != null && !string.IsNullOrEmpty(playing.Id) && !token.IsCancellationRequested)
+                        if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
                         {
-                            _currentSpotifyTrackId = playing.Id;
-                            liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(playing.Id);
-                            LogSpotifyDebug($"[SpotifyApp] Exact track {playing.Id} ('{playing.Title}') CheckIsLiked -> {liveLiked}");
+                            liveLiked = SpotifyService.Instance.TryGetCachedLikedStatus(_currentSpotifyTrackId);
+                        }
 
-                            if (!string.IsNullOrEmpty(playing.ArtworkUrl))
+                        if (!liveLiked.HasValue && !SpotifyService.Instance.IsApiRateLimited)
+                        {
+                            var playing = !string.IsNullOrEmpty(_currentSpotifyTrackId)
+                                ? null
+                                : await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
+
+                            string? resolvedId = !string.IsNullOrEmpty(_currentSpotifyTrackId)
+                                ? _currentSpotifyTrackId
+                                : playing?.Id;
+
+                            if (!string.IsNullOrEmpty(resolvedId) && !token.IsCancellationRequested)
                             {
-                                Dispatcher.Invoke(() =>
+                                _currentSpotifyTrackId = resolvedId;
+                                liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(resolvedId);
+                                LogSpotifyDebug($"[SpotifyApp] Exact track {resolvedId} CheckIsLiked -> {liveLiked}");
+
+                                if (playing != null && !string.IsNullOrEmpty(playing.ArtworkUrl))
                                 {
-                                    if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                                    Dispatcher.Invoke(() =>
                                     {
-                                        ApplyResolvedArtwork(playing.ArtworkUrl, session);
-                                    }
-                                });
+                                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            ApplyResolvedArtwork(playing.ArtworkUrl, session);
+                                        }
+                                    });
+                                }
                             }
                         }
                     }

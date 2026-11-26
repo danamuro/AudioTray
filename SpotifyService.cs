@@ -46,6 +46,11 @@ public class SpotifyService
     // Spotify Web API limita GET /v1/search a un máximo de 10 elementos por llamada
     internal const int SpotifySearchLimit = 10;
 
+    private static readonly TimeSpan DefaultQuotaExceededCooldown = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan DefaultRateLimitCooldown = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan LikedCacheTtl = TimeSpan.FromMinutes(3);
+
     private readonly HttpClient _http = new()
     {
         Timeout = TimeSpan.FromSeconds(8)
@@ -53,6 +58,8 @@ public class SpotifyService
 
     private readonly ConcurrentDictionary<string, string> _trackIdCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SpotifyTrackDetails> _trackDetailsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _negativeSearchCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (bool IsLiked, DateTime ExpiresAtUtc)> _likedStatusCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly SemaphoreSlim _authLock = new(1, 1);
     private readonly SemaphoreSlim _appTokenLock = new(1, 1);
@@ -65,13 +72,73 @@ public class SpotifyService
     private string? _appAccessToken;
     private DateTime _appTokenExpiresAtUtc = DateTime.MinValue;
 
+    // Circuit breaker para 429 / QUOTA_EXCEEDED
+    private DateTime _apiBlockedUntilUtc = DateTime.MinValue;
+    private bool _isQuotaExceededBlock = false;
+
     public event Action<bool>? ConnectionChanged;
 
     public bool IsConnected => AppSettings.Current.IsSpotifyConnected;
 
+    public bool IsApiRateLimited => DateTime.UtcNow < _apiBlockedUntilUtc;
+
+    public bool IsQuotaExceeded => IsApiRateLimited && _isQuotaExceededBlock;
+
     public bool CanRecognizeTracks => IsConnected || (!string.IsNullOrWhiteSpace(AppSettings.Current.SpotifyClientId) && !string.IsNullOrWhiteSpace(AppSettings.Current.SpotifyClientSecret));
 
     private SpotifyService() { }
+
+    private bool IsApiBlocked()
+    {
+        return DateTime.UtcNow < _apiBlockedUntilUtc;
+    }
+
+    private async Task HandleRateLimitResponseAsync(HttpResponseMessage response, string context)
+    {
+        TimeSpan delay = DefaultRateLimitCooldown;
+        if (response.Headers.RetryAfter?.Delta is TimeSpan retryDelta && retryDelta > TimeSpan.Zero)
+        {
+            delay = retryDelta;
+        }
+        else if (response.Headers.RetryAfter?.Date is DateTimeOffset retryDate)
+        {
+            var diff = retryDate - DateTimeOffset.UtcNow;
+            if (diff > TimeSpan.Zero) delay = diff;
+        }
+
+        bool isQuotaExceeded = false;
+        try
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("error", out var errEl) &&
+                    errEl.TryGetProperty("reason", out var reasonProp) &&
+                    string.Equals(reasonProp.GetString(), "QUOTA_EXCEEDED", StringComparison.OrdinalIgnoreCase))
+                {
+                    isQuotaExceeded = true;
+                }
+            }
+        }
+        catch { }
+
+        if (isQuotaExceeded)
+        {
+            _isQuotaExceededBlock = true;
+            if (delay < DefaultQuotaExceededCooldown) delay = DefaultQuotaExceededCooldown;
+            _apiBlockedUntilUtc = DateTime.UtcNow.Add(delay);
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] QUOTA_EXCEEDED (429) in {context}. Pausing Spotify API calls for {delay.TotalMinutes:F1} min.");
+        }
+        else
+        {
+            _isQuotaExceededBlock = false;
+            if (delay < TimeSpan.FromSeconds(5)) delay = TimeSpan.FromSeconds(5);
+            if (delay > TimeSpan.FromMinutes(10)) delay = TimeSpan.FromMinutes(10);
+            _apiBlockedUntilUtc = DateTime.UtcNow.Add(delay);
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Rate limited (429) in {context}. Pausing Spotify API calls for {delay.TotalSeconds:F0}s.");
+        }
+    }
 
     #region Client Credentials (App Token para Búsqueda y Reconocimiento)
 
@@ -112,6 +179,11 @@ public class SpotifyService
             });
 
             var resp = await _http.SendAsync(req);
+            if ((int)resp.StatusCode == 429)
+            {
+                await HandleRateLimitResponseAsync(resp, "client_credentials");
+                return null;
+            }
             if (!resp.IsSuccessStatusCode)
             {
                 FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Client credentials token failed: {resp.StatusCode}");
@@ -152,14 +224,10 @@ public class SpotifyService
         bool forceRefreshAppToken = false,
         bool skipUserToken = false)
     {
-        // Preferir el token de app (Client Credentials) para búsquedas en el catálogo público
-        // para evitar que tokens de usuario expirados o limitados causen errores 401/403.
-        var appToken = await GetAppAccessTokenAsync(forceRefresh: forceRefreshAppToken);
-        if (!string.IsNullOrWhiteSpace(appToken))
-        {
-            return (appToken, false);
-        }
+        if (IsApiBlocked()) return null;
 
+        // Si el usuario ya está conectado, reutilizar su token activo en lugar de mantener
+        // un segundo token por Client Credentials en el mismo Client ID / cuota.
         if (!skipUserToken && IsConnected)
         {
             var userToken = await GetValidAccessTokenAsync();
@@ -167,6 +235,13 @@ public class SpotifyService
             {
                 return (userToken, true);
             }
+        }
+
+        // Fallback a Client Credentials cuando no hay sesión de usuario o el token de usuario falló.
+        var appToken = await GetAppAccessTokenAsync(forceRefresh: forceRefreshAppToken);
+        if (!string.IsNullOrWhiteSpace(appToken))
+        {
+            return (appToken, false);
         }
 
         return null;
@@ -347,10 +422,14 @@ public class SpotifyService
     {
         _accessToken = null;
         _tokenExpiresAtUtc = DateTime.MinValue;
+        _apiBlockedUntilUtc = DateTime.MinValue;
+        _isQuotaExceededBlock = false;
         AppSettings.Current.SpotifyRefreshToken = string.Empty;
         AppSettings.Current.Save();
         _trackIdCache.Clear();
         _trackDetailsCache.Clear();
+        _negativeSearchCache.Clear();
+        _likedStatusCache.Clear();
         ConnectionChanged?.Invoke(false);
     }
 
@@ -389,6 +468,11 @@ public class SpotifyService
             });
 
             var resp = await _http.SendAsync(req);
+            if ((int)resp.StatusCode == 429)
+            {
+                await HandleRateLimitResponseAsync(resp, "refresh_token");
+                return null;
+            }
             if (!resp.IsSuccessStatusCode)
             {
                 FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Refresh token failed: {resp.StatusCode}");
@@ -1003,7 +1087,7 @@ public class SpotifyService
     /// </summary>
     public async Task<SpotifyTrackDetails?> GetCurrentlyPlayingTrackAsync()
     {
-        if (!IsConnected) return null;
+        if (!IsConnected || IsApiBlocked()) return null;
         string? userToken = await GetValidAccessTokenAsync();
         if (string.IsNullOrEmpty(userToken)) return null;
 
@@ -1013,6 +1097,11 @@ public class SpotifyService
             curReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
 
             var curResp = await _http.SendAsync(curReq);
+            if ((int)curResp.StatusCode == 429)
+            {
+                await HandleRateLimitResponseAsync(curResp, "currently-playing");
+                return null;
+            }
             if (curResp.StatusCode == HttpStatusCode.OK)
             {
                 var curJson = await curResp.Content.ReadAsStringAsync();
@@ -1034,6 +1123,15 @@ public class SpotifyService
         return null;
     }
 
+    private static bool IsNonMusicOrGenericTitle(string cleanTitle)
+    {
+        if (string.IsNullOrWhiteSpace(cleanTitle) || cleanTitle.Length < 2) return true;
+        return cleanTitle.Equals("Advertisement", StringComparison.OrdinalIgnoreCase) ||
+               cleanTitle.Equals("Spotify", StringComparison.OrdinalIgnoreCase) ||
+               cleanTitle.Equals("Publicidad", StringComparison.OrdinalIgnoreCase) ||
+               cleanTitle.Equals("Anuncio", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Resuelve los detalles completos de una pista (ID oficial de Spotify y URL de carátula en alta resolución).
     /// Si isSpotifySource es true, se prioriza la reproducción activa y se omite la búsqueda global para evitar
@@ -1052,7 +1150,7 @@ public class SpotifyService
         // Si la fuente del audio es la propia aplicación de Spotify:
         if (isSpotifySource)
         {
-            if (IsConnected)
+            if (IsConnected && !IsApiBlocked())
             {
                 var curPlaying = await GetCurrentlyPlayingTrackAsync();
                 if (curPlaying != null && !string.IsNullOrEmpty(curPlaying.Id))
@@ -1070,37 +1168,41 @@ public class SpotifyService
             return null;
         }
 
+        if (_negativeSearchCache.TryGetValue(cacheKey, out var negativeExpiresAt))
+        {
+            if (DateTime.UtcNow < negativeExpiresAt)
+            {
+                return null;
+            }
+            _negativeSearchCache.TryRemove(cacheKey, out _);
+        }
+
+        if (IsApiBlocked()) return null;
+
         // Limpiar título y artista usando el motor musical de radio
         var (cleanArtist, cleanTitle) = PrepareSearchTerms(artist, title);
-        if (string.IsNullOrWhiteSpace(cleanTitle)) return null;
+        if (IsNonMusicOrGenericTitle(cleanTitle))
+        {
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Skipping non-music/generic title: artist='{artist}', title='{title}'");
+            return null;
+        }
 
         try
         {
-            // 1. Si el usuario tiene sesión conectada en Spotify, consultar /v1/me/player/currently-playing
-            if (IsConnected)
-            {
-                var curPlaying = await GetCurrentlyPlayingTrackAsync();
-                if (curPlaying != null && !string.IsNullOrEmpty(curPlaying.Id))
-                {
-                    string curTitle = CleanMusicText(curPlaying.Title ?? string.Empty);
-                    string curArtist = (curPlaying.Artist ?? string.Empty).Trim();
-                    if (curTitle.Contains(cleanTitle, StringComparison.OrdinalIgnoreCase) ||
-                        cleanTitle.Contains(curTitle, StringComparison.OrdinalIgnoreCase))
-                    {
-                        SaveToCache(cacheKey, curPlaying);
-                        FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Resolved via currently-playing: {curPlaying.Id} ('{curPlaying.Title}')");
-                        return curPlaying;
-                    }
-                }
-            }
-
-            // 2. Motor de búsqueda multi-nivel en el catálogo oficial de Spotify (enfoque radio)
-            var spotifyResult = await SearchSpotifyTrackAsync(cleanTitle, cleanArtist);
+            // Motor de búsqueda multi-nivel en el catálogo oficial de Spotify (enfoque radio).
+            // Para fuentes externas no consultamos /me/player/currently-playing para ahorrar cuota.
+            var (spotifyResult, searchAttempted) = await SearchSpotifyTrackAsync(cleanTitle, cleanArtist);
             if (spotifyResult != null && (!string.IsNullOrEmpty(spotifyResult.Id) || !string.IsNullOrEmpty(spotifyResult.ArtworkUrl)))
             {
                 SaveToCache(cacheKey, spotifyResult);
                 FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Recognized track via Spotify Search Engine: {spotifyResult.Id} ('{spotifyResult.Title}' - '{spotifyResult.Artist}')");
                 return spotifyResult;
+            }
+
+            if (searchAttempted && !IsApiBlocked())
+            {
+                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] No Spotify match for '{cleanArtist}' - '{cleanTitle}' (cached miss).");
+                SaveNegativeCache(cacheKey);
             }
         }
         catch (Exception ex)
@@ -1109,6 +1211,19 @@ public class SpotifyService
         }
 
         return null;
+    }
+
+    private void SaveNegativeCache(string cacheKey)
+    {
+        if (_negativeSearchCache.Count >= MaxCacheEntries)
+        {
+            var oldestKey = _negativeSearchCache.Keys.FirstOrDefault();
+            if (oldestKey != null)
+            {
+                _negativeSearchCache.TryRemove(oldestKey, out _);
+            }
+        }
+        _negativeSearchCache[cacheKey] = DateTime.UtcNow.Add(NegativeCacheTtl);
     }
 
     private void SaveToCache(string cacheKey, SpotifyTrackDetails details)
@@ -1130,12 +1245,16 @@ public class SpotifyService
         }
     }
 
-    private async Task<SpotifyTrackDetails?> SearchSpotifyTrackAsync(string cleanTitle, string? cleanArtist)
+    private async Task<(SpotifyTrackDetails? Result, bool SearchAttempted)> SearchSpotifyTrackAsync(string cleanTitle, string? cleanArtist)
     {
-        if (string.IsNullOrWhiteSpace(cleanTitle)) return null;
+        if (string.IsNullOrWhiteSpace(cleanTitle) || IsApiBlocked()) return (null, false);
 
         var tokenPair = await ResolveSearchAccessTokenAsync();
-        if (tokenPair == null) return null;
+        if (tokenPair == null)
+        {
+            FlyoutWindow.LogSpotifyDebug("[SpotifyService] Search aborted: no access token available.");
+            return (null, false);
+        }
 
         string primaryArtist = !string.IsNullOrWhiteSpace(cleanArtist) ? ExtractPrimaryArtist(cleanArtist) : "";
         string coreTitle = ExtractCoreTitle(cleanTitle);
@@ -1150,7 +1269,8 @@ public class SpotifyService
                 isUserToken: tokenPair.Value.IsUserToken,
                 cleanTitle: cleanTitle,
                 cleanArtist: cleanArtist);
-            if (res1 != null) return res1;
+            if (res1 != null) return (res1, true);
+            if (IsApiBlocked()) return (null, false);
         }
 
         // Nivel 2: Consulta natural con artista primario y título nuclear (elimina ruido de subtítulos y colaboraciones)
@@ -1158,17 +1278,14 @@ public class SpotifyService
             (primaryArtist != cleanArtist || coreTitle != cleanTitle))
         {
             string coreNaturalQuery = $"{primaryArtist} {coreTitle}";
-            var currentToken = await ResolveSearchAccessTokenAsync();
-            if (currentToken != null)
-            {
-                var res2 = await ExecuteSpotifySearchRequestAsync(
-                    query: coreNaturalQuery,
-                    accessToken: currentToken.Value.Token,
-                    isUserToken: currentToken.Value.IsUserToken,
-                    cleanTitle: cleanTitle,
-                    cleanArtist: cleanArtist);
-                if (res2 != null) return res2;
-            }
+            var res2 = await ExecuteSpotifySearchRequestAsync(
+                query: coreNaturalQuery,
+                accessToken: tokenPair.Value.Token,
+                isUserToken: tokenPair.Value.IsUserToken,
+                cleanTitle: cleanTitle,
+                cleanArtist: cleanArtist);
+            if (res2 != null) return (res2, true);
+            if (IsApiBlocked()) return (null, false);
         }
 
         // Nivel 3: Búsqueda estructurada por campos con artista primario y título nuclear
@@ -1177,36 +1294,29 @@ public class SpotifyService
             string safeCoreTitle = coreTitle.Replace("\"", "");
             string safePrimaryArtist = primaryArtist.Replace("\"", "");
             string fieldQuery = $"track:{safeCoreTitle} artist:{safePrimaryArtist}";
-            var currentToken = await ResolveSearchAccessTokenAsync();
-            if (currentToken != null)
-            {
-                var res3 = await ExecuteSpotifySearchRequestAsync(
-                    query: fieldQuery,
-                    accessToken: currentToken.Value.Token,
-                    isUserToken: currentToken.Value.IsUserToken,
-                    cleanTitle: cleanTitle,
-                    cleanArtist: cleanArtist);
-                if (res3 != null) return res3;
-            }
+            var res3 = await ExecuteSpotifySearchRequestAsync(
+                query: fieldQuery,
+                accessToken: tokenPair.Value.Token,
+                isUserToken: tokenPair.Value.IsUserToken,
+                cleanTitle: cleanTitle,
+                cleanArtist: cleanArtist);
+            if (res3 != null) return (res3, true);
+            if (IsApiBlocked()) return (null, false);
         }
 
         // Nivel 4: Búsqueda solo por título (cuando el artista está ausente o no se encontró con artista)
         {
             string safeTitle = cleanTitle.Replace("\"", "");
-            var currentToken = await ResolveSearchAccessTokenAsync();
-            if (currentToken != null)
-            {
-                var res4 = await ExecuteSpotifySearchRequestAsync(
-                    query: safeTitle,
-                    accessToken: currentToken.Value.Token,
-                    isUserToken: currentToken.Value.IsUserToken,
-                    cleanTitle: cleanTitle,
-                    cleanArtist: cleanArtist);
-                if (res4 != null) return res4;
-            }
+            var res4 = await ExecuteSpotifySearchRequestAsync(
+                query: safeTitle,
+                accessToken: tokenPair.Value.Token,
+                isUserToken: tokenPair.Value.IsUserToken,
+                cleanTitle: cleanTitle,
+                cleanArtist: cleanArtist);
+            if (res4 != null) return (res4, true);
         }
 
-        return null;
+        return (null, !IsApiBlocked());
     }
 
     private async Task<SpotifyTrackDetails?> ExecuteSpotifySearchRequestAsync(
@@ -1217,6 +1327,8 @@ public class SpotifyService
         string? cleanArtist,
         bool isRetryAfterAuthError = false)
     {
+        if (IsApiBlocked()) return null;
+
         try
         {
             string encodedQuery = Uri.EscapeDataString(query);
@@ -1228,11 +1340,22 @@ public class SpotifyService
 
             var response = await _http.SendAsync(request);
 
+            if ((int)response.StatusCode == 429)
+            {
+                await HandleRateLimitResponseAsync(response, "search");
+                return null;
+            }
+
             // Reintentar automáticamente en 401 o 403 invalidando el token
             if ((response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden) &&
                 !isRetryAfterAuthError)
             {
-                if (!isUserToken)
+                if (isUserToken)
+                {
+                    _accessToken = null;
+                    _tokenExpiresAtUtc = DateTime.MinValue;
+                }
+                else
                 {
                     InvalidateAppToken();
                 }
@@ -1254,7 +1377,12 @@ public class SpotifyService
                 return null;
             }
 
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode)
+            {
+                string errBody = await response.Content.ReadAsStringAsync();
+                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Search HTTP {(int)response.StatusCode} ({response.StatusCode}) for '{query}': {errBody}");
+                return null;
+            }
 
             var bodyString = await response.Content.ReadAsStringAsync();
             using var json = JsonDocument.Parse(bodyString);
@@ -1292,23 +1420,57 @@ public class SpotifyService
 
     #region Biblioteca de Favoritos (Me/Library)
 
-    /// <summary>
-    /// Consulta a la API si la pista está en los favoritos del usuario (Canciones que te gustan).
-    /// Comprueba prioritariamente /v1/me/tracks/contains (Liked Songs oficial) y /v1/me/library/contains.
-    /// </summary>
-    public async Task<bool?> CheckIsLikedAsync(string trackId)
+    public bool? TryGetCachedLikedStatus(string? trackId)
     {
         if (string.IsNullOrWhiteSpace(trackId)) return null;
+        string rawId = trackId.Replace("spotify:track:", "").Trim();
+        if (_likedStatusCache.TryGetValue(rawId, out var cached))
+        {
+            if (DateTime.UtcNow < cached.ExpiresAtUtc)
+            {
+                return cached.IsLiked;
+            }
+            _likedStatusCache.TryRemove(rawId, out _);
+        }
+        return null;
+    }
+
+    private void SaveLikedCache(string rawId, bool isLiked)
+    {
+        if (_likedStatusCache.Count >= MaxCacheEntries)
+        {
+            var oldestKey = _likedStatusCache.Keys.FirstOrDefault();
+            if (oldestKey != null)
+            {
+                _likedStatusCache.TryRemove(oldestKey, out _);
+            }
+        }
+        _likedStatusCache[rawId] = (isLiked, DateTime.UtcNow.Add(LikedCacheTtl));
+    }
+
+    /// <summary>
+    /// Consulta a la API si la pista está en los favoritos del usuario (Canciones que te gustan).
+    /// Utiliza caché con TTL corto y prioriza /v1/me/tracks/contains sin duplicar llamadas salvo fallback.
+    /// </summary>
+    public async Task<bool?> CheckIsLikedAsync(string trackId, bool forceRefresh = false)
+    {
+        if (string.IsNullOrWhiteSpace(trackId)) return null;
+
+        string rawId = trackId.Replace("spotify:track:", "").Trim();
+        if (!forceRefresh)
+        {
+            var cached = TryGetCachedLikedStatus(rawId);
+            if (cached.HasValue) return cached.Value;
+        }
+
+        if (IsApiBlocked()) return null;
 
         string? token = await GetValidAccessTokenAsync();
         if (string.IsNullOrEmpty(token)) return null;
 
         try
         {
-            string rawId = trackId.Replace("spotify:track:", "").Trim();
             string uri = $"spotify:track:{rawId}";
-
-            bool anyEndpointResponded = false;
 
             // 1. Endpoint oficial de Canciones que te gustan (Saved Tracks / Liked Songs): /v1/me/tracks/contains
             try
@@ -1317,47 +1479,54 @@ public class SpotifyService
                 using var trkReq = new HttpRequestMessage(HttpMethod.Get, tracksUrl);
                 trkReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 var trkResp = await _http.SendAsync(trkReq);
+                if ((int)trkResp.StatusCode == 429)
+                {
+                    await HandleRateLimitResponseAsync(trkResp, "me/tracks/contains");
+                    return null;
+                }
                 if (trkResp.IsSuccessStatusCode)
                 {
-                    anyEndpointResponded = true;
                     var json = await trkResp.Content.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
                     {
                         bool isLiked = doc.RootElement[0].GetBoolean();
+                        SaveLikedCache(rawId, isLiked);
                         FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks/contains result: {isLiked} for {rawId}");
-                        if (isLiked) return true;
+                        return isLiked;
                     }
                 }
             }
             catch { }
 
-            // 2. Endpoint unificado de biblioteca /v1/me/library/contains (botón Plus de biblioteca)
+            if (IsApiBlocked()) return null;
+
+            // 2. Fallback al endpoint unificado de biblioteca /v1/me/library/contains solo si /me/tracks/contains falló
             try
             {
                 string libUrl = $"{BaseApiUrl}/me/library/contains?uris={Uri.EscapeDataString(uri)}";
                 using var libReq = new HttpRequestMessage(HttpMethod.Get, libUrl);
                 libReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 var libResp = await _http.SendAsync(libReq);
+                if ((int)libResp.StatusCode == 429)
+                {
+                    await HandleRateLimitResponseAsync(libResp, "me/library/contains");
+                    return null;
+                }
                 if (libResp.IsSuccessStatusCode)
                 {
-                    anyEndpointResponded = true;
                     var json = await libResp.Content.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
                     {
                         bool isLiked = doc.RootElement[0].GetBoolean();
+                        SaveLikedCache(rawId, isLiked);
                         FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains result: {isLiked} for {uri}");
-                        if (isLiked) return true;
+                        return isLiked;
                     }
                 }
             }
             catch { }
-
-            if (anyEndpointResponded)
-            {
-                return false;
-            }
         }
         catch (Exception ex)
         {
@@ -1368,12 +1537,12 @@ public class SpotifyService
     }
 
     /// <summary>
-    /// Agrega o elimina la pista de favoritos en Spotify usando los endpoints /v1/me/tracks y /v1/me/library.
+    /// Agrega o elimina la pista de favoritos en Spotify usando /v1/me/tracks (con fallback a /v1/me/library).
     /// Devuelve el nuevo estado de 'liked' si fue exitoso, o null si falló.
     /// </summary>
     public async Task<bool?> ToggleTrackLikedAsync(string trackId, bool currentLiked)
     {
-        if (string.IsNullOrWhiteSpace(trackId)) return null;
+        if (string.IsNullOrWhiteSpace(trackId) || IsApiBlocked()) return null;
 
         string? token = await GetValidAccessTokenAsync();
         if (string.IsNullOrEmpty(token)) return null;
@@ -1385,8 +1554,6 @@ public class SpotifyService
             string rawId = trackId.Replace("spotify:track:", "").Trim();
             string uri = $"spotify:track:{rawId}";
 
-            bool success = false;
-
             // 1. Sincronizar en Canciones que te gustan (Saved Tracks)
             try
             {
@@ -1394,33 +1561,42 @@ public class SpotifyService
                 using var legReq = new HttpRequestMessage(method, legacyUrl);
                 legReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 var legResp = await _http.SendAsync(legReq);
+                if ((int)legResp.StatusCode == 429)
+                {
+                    await HandleRateLimitResponseAsync(legResp, "me/tracks");
+                    return null;
+                }
                 if (legResp.IsSuccessStatusCode)
                 {
+                    SaveLikedCache(rawId, newLikedState);
                     FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks {method} succeeded -> newLikedState={newLikedState}");
-                    success = true;
+                    return newLikedState;
                 }
             }
             catch { }
 
-            // 2. Sincronizar en Biblioteca (Plus button)
+            if (IsApiBlocked()) return null;
+
+            // 2. Fallback a Biblioteca (/me/library) solo si /me/tracks no respondió con éxito
             try
             {
                 string url = $"{BaseApiUrl}/me/library?uris={Uri.EscapeDataString(uri)}";
                 using var req = new HttpRequestMessage(method, url);
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 var resp = await _http.SendAsync(req);
+                if ((int)resp.StatusCode == 429)
+                {
+                    await HandleRateLimitResponseAsync(resp, "me/library");
+                    return null;
+                }
                 if (resp.IsSuccessStatusCode)
                 {
+                    SaveLikedCache(rawId, newLikedState);
                     FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} succeeded -> newLikedState={newLikedState}");
-                    success = true;
+                    return newLikedState;
                 }
             }
             catch { }
-
-            if (success)
-            {
-                return newLikedState;
-            }
         }
         catch (Exception ex)
         {
