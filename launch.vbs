@@ -20,5 +20,5 @@ ElseIf FSO.FileExists(debugExe) Then
     WshShell.CurrentDirectory = scriptDir & "\bin\Debug\net10.0-windows10.0.19041.0"
     WshShell.Run """" & debugExe & """", 1, False
 Else
-    MsgBox "No se encontró el archivo ejecutable AudioTray.exe." & vbCrLf & "Por favor ejecuta Compilar.bat primero.", vbExclamation, "AudioTray"
+    MsgBox "No se encontró el archivo ejecutable AudioTray.exe." & vbCrLf & "Por favor ejecuta Compilar_e_Iniciar.bat primero.", vbExclamation, "AudioTray"
 End If

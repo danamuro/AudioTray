@@ -10,6 +10,6 @@ if exist "%~dp0publish\AudioTray.exe" (
     start "" "%~dp0bin\Release\net10.0-windows10.0.19041.0\win-x64\AudioTray.exe"
 ) else (
     echo [!] No se encontro el archivo ejecutable AudioTray.exe.
-    echo Por favor ejecuta Compilar.bat primero.
+    echo Por favor ejecuta Compilar_e_Iniciar.bat primero.
     pause
 )

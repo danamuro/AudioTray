@@ -16,7 +16,7 @@ if not exist "%EXE_PATH%" (
         set "WORK_DIR=%~dp0"
     ) else (
         echo [!] No se encontro AudioTray.exe.
-        echo Por favor ejecuta Compilar.bat primero.
+        echo Por favor ejecuta Compilar_e_Iniciar.bat primero.
         echo.
         pause
         exit /b 1
