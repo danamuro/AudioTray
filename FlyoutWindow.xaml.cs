@@ -80,6 +80,12 @@ public partial class FlyoutWindow : Window
 
     private readonly DispatcherTimer _hoverCheckTimer;
     private readonly DispatcherTimer _volumeAutoHideTimer = new();
+    private readonly DispatcherTimer _progressTimer = new();
+    private MediaSessionItem? _currentTrackSession;
+    private bool _isSeekingProgress = false;
+    private double _progressDurationSeconds = 0;
+    private double _progressCurrentSeconds = 0;
+    private DateTime _seekGraceUntilUtc = DateTime.MinValue;
     private bool _openedFromVolume = false;
 
     public DateTime LastHideTime { get; private set; } = DateTime.MinValue;
@@ -115,18 +121,32 @@ public partial class FlyoutWindow : Window
     private CancellationTokenSource? _spotifyCheckCts;
 
     public event Action<bool, bool>? SpotifyMatchStateChanged;
-    public bool HasSpotifyMatch => BtnSpotifyHeart != null && BtnSpotifyHeart.Visibility == Visibility.Visible;
+    public bool HasSpotifyMatch => BtnSpotifyHeart != null && BtnSpotifyHeart.IsEnabled;
     public bool IsCurrentTrackLiked => _isCurrentTrackLiked;
 
     public void ToggleSpotifyLiked()
     {
+        if (BtnSpotifyHeart == null || !BtnSpotifyHeart.IsEnabled) return;
         BtnSpotifyHeart_Click(this, new RoutedEventArgs());
     }
 
     private void NotifySpotifyMatchState()
     {
-        bool hasMatch = (BtnSpotifyHeart != null && BtnSpotifyHeart.Visibility == Visibility.Visible);
+        bool hasMatch = (BtnSpotifyHeart != null && BtnSpotifyHeart.IsEnabled);
         SpotifyMatchStateChanged?.Invoke(hasMatch, _isCurrentTrackLiked);
+    }
+
+    private void SetSpotifyHeartDisabled(string? tooltip = null)
+    {
+        if (BtnSpotifyHeart == null) return;
+        BtnSpotifyHeart.Visibility = Visibility.Visible;
+        BtnSpotifyHeart.IsEnabled = false;
+        _isCurrentTrackLiked = false;
+        PathHeart.Fill = System.Windows.Media.Brushes.Transparent;
+        PathHeart.Stroke = HeartOutlineBrush;
+        PathHeart.StrokeThickness = 1.8;
+        BtnSpotifyHeart.ToolTip = tooltip ?? "No disponible para esta pista (sin coincidencia o conexión con Spotify)";
+        NotifySpotifyMatchState();
     }
 
 
@@ -372,6 +392,8 @@ public partial class FlyoutWindow : Window
 
         _hoverCheckTimer.Tick += HoverCheckTimer_Tick;
         _volumeAutoHideTimer.Tick += VolumeAutoHideTimer_Tick;
+        _progressTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _progressTimer.Tick += ProgressTimer_Tick;
 
     }
 
@@ -589,8 +611,178 @@ public partial class FlyoutWindow : Window
 
             UpdateMainPlayer(selected);
 
+            if (selected != null && _currentTrackSession != null &&
+                selected.Id == _currentTrackSession.Id &&
+                DateTime.UtcNow < _seekGraceUntilUtc)
+            {
+                var diff = Math.Abs((selected.Position - _currentTrackSession.Position).TotalSeconds);
+                if (diff > 2.0)
+                {
+                    selected.Position = _currentTrackSession.Position;
+                    selected.TimelineUpdatedUtc = _currentTrackSession.TimelineUpdatedUtc;
+                }
+            }
+
+            _currentTrackSession = selected;
+            if (!_isSeekingProgress)
+            {
+                UpdateProgressDisplay(selected);
+            }
+            if (selected != null && selected.IsPlaying && selected.Duration > TimeSpan.Zero)
+            {
+                if (!_progressTimer.IsEnabled) _progressTimer.Start();
+            }
+            else
+            {
+                _progressTimer.Stop();
+            }
+
         });
 
+    }
+
+    private void ProgressTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_isSeekingProgress)
+        {
+            UpdateProgressDisplay(_currentTrackSession);
+        }
+    }
+
+    private void UpdateProgressDisplay(MediaSessionItem? session)
+    {
+        if (session == null || session.Duration <= TimeSpan.Zero)
+        {
+            ProgressRow.Visibility = Visibility.Hidden;
+            _progressDurationSeconds = 0;
+            _progressCurrentSeconds = 0;
+            return;
+        }
+
+        ProgressRow.Visibility = Visibility.Visible;
+        var pos = session.Position;
+        if (session.IsPlaying)
+        {
+            var elapsed = DateTime.UtcNow - session.TimelineUpdatedUtc;
+            if (elapsed > TimeSpan.Zero)
+            {
+                pos += elapsed;
+            }
+        }
+        if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
+        if (pos > session.Duration) pos = session.Duration;
+
+        _progressDurationSeconds = session.Duration.TotalSeconds;
+        _progressCurrentSeconds = pos.TotalSeconds;
+        RenderProgressBarVisuals();
+
+        TxtPosition.Text = FormatTimeSpan(pos);
+        TxtDuration.Text = FormatTimeSpan(session.Duration);
+    }
+
+    private void RenderProgressBarVisuals()
+    {
+        double width = ProgressBarHitArea.ActualWidth;
+        if (width <= 0 || _progressDurationSeconds <= 0)
+        {
+            ProgressTrackFill.Width = 0;
+            ProgressThumbTransform.X = -ProgressThumb.Width / 2.0;
+            return;
+        }
+
+        double ratio = Math.Clamp(_progressCurrentSeconds / _progressDurationSeconds, 0.0, 1.0);
+        double fillWidth = ratio * width;
+        ProgressTrackFill.Width = fillWidth;
+        double thumbHalf = ProgressThumb.Width / 2.0;
+        ProgressThumbTransform.X = Math.Clamp(fillWidth - thumbHalf, 0, Math.Max(0, width - ProgressThumb.Width));
+    }
+
+    private static string FormatTimeSpan(TimeSpan ts)
+    {
+        return ts.TotalHours >= 1
+            ? ts.ToString(@"h\:mm\:ss")
+            : ts.ToString(@"m\:ss");
+    }
+
+    private void UpdateProgressFromPoint(double x)
+    {
+        double width = ProgressBarHitArea.ActualWidth;
+        if (width <= 0 || _progressDurationSeconds <= 0) return;
+
+        double ratio = Math.Clamp(x / width, 0.0, 1.0);
+        _progressCurrentSeconds = ratio * _progressDurationSeconds;
+        RenderProgressBarVisuals();
+        TxtPosition.Text = FormatTimeSpan(TimeSpan.FromSeconds(_progressCurrentSeconds));
+    }
+
+    private void ProgressBarHitArea_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RenderProgressBarVisuals();
+    }
+
+    private void ProgressBarHitArea_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        ProgressThumb.Width = 12;
+        ProgressThumb.Height = 12;
+        RenderProgressBarVisuals();
+    }
+
+    private void ProgressBarHitArea_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_isSeekingProgress)
+        {
+            ProgressThumb.Width = 10;
+            ProgressThumb.Height = 10;
+            RenderProgressBarVisuals();
+        }
+    }
+
+    private void ProgressBarHitArea_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ProgressRow.Visibility != Visibility.Visible || _progressDurationSeconds <= 0) return;
+        _isSeekingProgress = true;
+        _seekGraceUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+        ProgressBarHitArea.CaptureMouse();
+        UpdateProgressFromPoint(e.GetPosition(ProgressBarHitArea).X);
+        e.Handled = true;
+    }
+
+    private void ProgressBarHitArea_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_isSeekingProgress && e.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+        {
+            UpdateProgressFromPoint(e.GetPosition(ProgressBarHitArea).X);
+        }
+    }
+
+    private async void ProgressBarHitArea_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (!_isSeekingProgress) return;
+        UpdateProgressFromPoint(e.GetPosition(ProgressBarHitArea).X);
+        _isSeekingProgress = false;
+
+        if (ProgressBarHitArea.IsMouseCaptured)
+        {
+            ProgressBarHitArea.ReleaseMouseCapture();
+        }
+        if (!ProgressBarHitArea.IsMouseOver)
+        {
+            ProgressThumb.Width = 10;
+            ProgressThumb.Height = 10;
+            RenderProgressBarVisuals();
+        }
+
+        var targetPos = TimeSpan.FromSeconds(_progressCurrentSeconds);
+        if (_currentTrackSession != null)
+        {
+            _currentTrackSession.Position = targetPos;
+            _currentTrackSession.TimelineUpdatedUtc = DateTime.UtcNow;
+        }
+        TxtPosition.Text = FormatTimeSpan(targetPos);
+        _seekGraceUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+        e.Handled = true;
+
+        await _mediaManager.SeekAsync(targetPos);
     }
 
 
@@ -922,8 +1114,7 @@ public partial class FlyoutWindow : Window
 
             BackdropBlurImage.Source = null;
 
-            BtnSpotifyHeart.Visibility = Visibility.Collapsed;
-            NotifySpotifyMatchState();
+            SetSpotifyHeartDisabled("Sin reproducción activa");
 
             _currentTrackKey = string.Empty;
 
@@ -1027,10 +1218,11 @@ public partial class FlyoutWindow : Window
 
 
 
-        // Si es la app de Spotify de escritorio, mostrar el corazón inmediatamente
+        // Si es la app de Spotify de escritorio, habilitar el corazón inmediatamente
         if (isSpotifyApp)
         {
             BtnSpotifyHeart.Visibility = Visibility.Visible;
+            BtnSpotifyHeart.IsEnabled = true;
             bool isLikedLocally = !string.IsNullOrEmpty(_currentTrackKey) && 
                                   AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
             _isCurrentTrackLiked = isLikedLocally;
@@ -1039,11 +1231,10 @@ public partial class FlyoutWindow : Window
         else
         {
             // Para cualquier otra app (YouTube, navegador, VLC, etc.):
-            // Ocultar inicialmente mientras busca en Spotify; solo se mostrará cuando se confirme que hubo coincidencia en Spotify
+            // Mantener visible pero deshabilitado mientras busca en Spotify; se habilitará al confirmar coincidencia
             if (string.IsNullOrEmpty(_currentSpotifyTrackId))
             {
-                BtnSpotifyHeart.Visibility = Visibility.Collapsed;
-                NotifySpotifyMatchState();
+                SetSpotifyHeartDisabled("Buscando coincidencia en Spotify...");
             }
         }
 
@@ -1775,6 +1966,7 @@ public partial class FlyoutWindow : Window
                         if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
                         {
                             BtnSpotifyHeart.Visibility = Visibility.Visible;
+                            BtnSpotifyHeart.IsEnabled = true;
                         }
                     });
 
@@ -1833,6 +2025,7 @@ public partial class FlyoutWindow : Window
                             if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
                             {
                                 BtnSpotifyHeart.Visibility = Visibility.Visible;
+                                BtnSpotifyHeart.IsEnabled = true;
                                 bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
                                 _isCurrentTrackLiked = liveLiked ?? isLocallyLiked;
                                 UpdateSpotifyHeartUI(_isCurrentTrackLiked);
@@ -1889,6 +2082,7 @@ public partial class FlyoutWindow : Window
                         if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
                         {
                             BtnSpotifyHeart.Visibility = Visibility.Visible;
+                            BtnSpotifyHeart.IsEnabled = true;
                             bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
                             _isCurrentTrackLiked = externalLiveLiked ?? isLocallyLiked;
                             UpdateSpotifyHeartUI(_isCurrentTrackLiked);
@@ -1920,8 +2114,7 @@ public partial class FlyoutWindow : Window
                             _currentSpotifyTrackId = null;
                             if (!isSpotifyApp)
                             {
-                                BtnSpotifyHeart.Visibility = Visibility.Collapsed;
-                                NotifySpotifyMatchState();
+                                SetSpotifyHeartDisabled("No se encontró coincidencia en Spotify o no hay conexión");
                             }
                         }
                     });
@@ -2025,33 +2218,21 @@ public partial class FlyoutWindow : Window
 
 
     private void BtnSpotifyHeart_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
-
     {
-
+        if (!BtnSpotifyHeart.IsEnabled) return;
         if (!_isCurrentTrackLiked)
-
         {
-
             PathHeart.Stroke = SpotifyGreenBrush;
-
         }
-
     }
 
-
-
     private void BtnSpotifyHeart_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
-
     {
-
+        if (!BtnSpotifyHeart.IsEnabled) return;
         if (!_isCurrentTrackLiked)
-
         {
-
             PathHeart.Stroke = HeartOutlineBrush;
-
         }
-
     }
 
 

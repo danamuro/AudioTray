@@ -21,6 +21,9 @@ public class MediaSessionItem
     public BitmapImage? Thumbnail { get; set; }
     public bool IsPlaying { get; set; }
     public bool IsSelected { get; set; }
+    public TimeSpan Position { get; set; }
+    public TimeSpan Duration { get; set; }
+    public DateTime TimelineUpdatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastActivityUtc { get; set; } = DateTime.UtcNow;
     public GlobalSystemMediaTransportControlsSession? RawSession { get; set; }
 }
@@ -271,6 +274,23 @@ public class MediaManager
                     if (playbackInfo != null)
                     {
                         item.IsPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    }
+
+                    var timeline = raw.GetTimelineProperties();
+                    if (timeline != null)
+                    {
+                        var start = timeline.StartTime;
+                        var end = timeline.EndTime;
+                        var pos = timeline.Position;
+                        item.Duration = end > start ? end - start : end;
+                        item.Position = pos > start ? pos - start : pos;
+                        if (item.Position > item.Duration && item.Duration > TimeSpan.Zero)
+                        {
+                            item.Position = item.Duration;
+                        }
+                        item.TimelineUpdatedUtc = timeline.LastUpdatedTime != default
+                            ? timeline.LastUpdatedTime.UtcDateTime
+                            : DateTime.UtcNow;
                     }
 
                     // Si la fuente vuelve a reproducir activamente, reactivarla
@@ -658,7 +678,10 @@ public class MediaManager
           .Append(selected?.Title).Append('|')
           .Append(selected?.Artist).Append('|')
           .Append(selected?.IsPlaying).Append('|')
-          .Append(selected?.Thumbnail != null);
+          .Append(selected?.Thumbnail != null).Append('|')
+          .Append(selected?.Duration.Ticks ?? 0).Append('|')
+          .Append(selected?.Position.Ticks ?? 0).Append('|')
+          .Append(selected?.TimelineUpdatedUtc.Ticks ?? 0);
         sb.Append("||");
         foreach (var s in list)
         {
@@ -711,6 +734,43 @@ public class MediaManager
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[MediaManager] Toggle error: {ex.Message}");
+        }
+    }
+
+    public async Task SeekAsync(TimeSpan position)
+    {
+        try
+        {
+            var clampedPos = position < TimeSpan.Zero ? TimeSpan.Zero : position;
+            var selected = GetCurrentSelectedSession();
+            if (selected != null)
+            {
+                if (selected.Duration > TimeSpan.Zero && clampedPos > selected.Duration)
+                {
+                    clampedPos = selected.Duration;
+                }
+                lock (_lock)
+                {
+                    selected.Position = clampedPos;
+                    selected.TimelineUpdatedUtc = DateTime.UtcNow;
+                }
+                NotifyUpdated(force: true);
+            }
+
+            var raw = selected?.RawSession ?? _sessionManager?.GetCurrentSession();
+            if (raw != null)
+            {
+                var timeline = raw.GetTimelineProperties();
+                var startOffset = timeline?.StartTime ?? TimeSpan.Zero;
+                var target = startOffset + clampedPos;
+                await raw.TryChangePlaybackPositionAsync(target.Ticks);
+                await Task.Delay(250);
+                await RefreshAllSessionsAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MediaManager] Seek error: {ex.Message}");
         }
     }
 
