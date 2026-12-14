@@ -71,6 +71,9 @@ public partial class App : WpfApplication
             return;
         }
 
+        // Each Windows user/profile needs its own startup entry. Register this clone's actual executable path.
+        StartupRegistration.EnsureRegistered();
+
         try
         {
             _showFlyoutEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "AudioTray_ShowFlyout_Event");

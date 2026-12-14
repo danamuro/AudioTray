@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+set "APP_DIR=%~dp0AudioTray"
 title Compilar e Iniciar AudioTray
 echo ========================================================
 echo    Compilando e Iniciando AudioTray (.NET 10)
@@ -23,7 +23,7 @@ taskkill /F /IM AudioTray.exe >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 echo Compilando y publicando AudioTray...
-"%DOTNET_CMD%" publish AudioTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+"%DOTNET_CMD%" publish "%APP_DIR%\AudioTray.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "%APP_DIR%\publish"
 
 if errorlevel 1 (
     echo.
@@ -34,5 +34,4 @@ if errorlevel 1 (
 
 echo.
 echo Iniciando AudioTray...
-cd /d "%~dp0publish"
-start "" "%~dp0publish\AudioTray.exe"
+start "" "%APP_DIR%\publish\AudioTray.exe"

@@ -24,12 +24,12 @@ jobs:
 
       - name: Publish Self-Contained Single File
         run: |
-          dotnet publish AudioTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
+          dotnet publish AudioTray/AudioTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./AudioTray/publish
 
       - name: Zip Release Package
         shell: pwsh
         run: |
-          Compress-Archive -Path ./publish/* -DestinationPath ./AudioTray-win-x64.zip
+          Compress-Archive -Path ./AudioTray/publish/*,./Instalar_Inicio_Automatico.bat,./Desinstalar_Inicio_Automatico.bat -DestinationPath ./AudioTray-win-x64.zip
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -37,6 +37,6 @@ jobs:
         with:
           files: |
             ./AudioTray-win-x64.zip
-            ./publish/AudioTray.exe
+            ./AudioTray/publish/AudioTray.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

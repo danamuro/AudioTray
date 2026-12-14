@@ -19,8 +19,10 @@ AudioTray es una utilidad ligera para Windows que te permite visualizar la repro
 ## 📥 Descarga e Instalación
 
 1. Ve a la sección de **[Releases](../../releases)** del repositorio.
-2. Descarga la última versión (`AudioTray-win-x64.zip` o `AudioTray.exe`).
-3. Extrae la carpeta donde desees y ejecuta `AudioTray.exe` o usa el script `Instalar_Inicio_Automatico.bat` si deseas que inicie automáticamente con Windows.
+2. Descarga la última versión (`AudioTray-win-x64.zip` incluye la app y los accesos rápidos para activar o desactivar el inicio automático; `AudioTray.exe` es solo la app).
+3. Extrae el ZIP y ejecuta `AudioTray.exe` una vez. AudioTray se configura para iniciar con tu usuario de Windows y usa la ruta actual del ejecutable. Repite este primer inicio en cada PC donde clones o extraigas la app. Para desactivar el inicio automático, ejecuta `Desinstalar_Inicio_Automatico.bat`.
+
+En la carpeta del repositorio, los accesos rápidos `.bat` están en la raíz y el código de la aplicación está dentro de `AudioTray`. En una copia clonada, ejecuta `Compilar_e_Iniciar.bat`; al abrirse, la aplicación configura el inicio automático para ese usuario de Windows. `Instalar_Inicio_Automatico.bat` vuelve a habilitarlo si lo desactivaste.
 
 ---
 
@@ -74,7 +76,7 @@ git clone https://github.com/TU_USUARIO/AudioTray.git
 cd AudioTray
 
 # Compilar release autocontenido
-dotnet publish AudioTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./publish
+dotnet publish AudioTray/AudioTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./AudioTray/publish
 ```
 
 ---
