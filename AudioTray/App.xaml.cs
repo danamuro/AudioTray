@@ -431,6 +431,7 @@ public partial class App : WpfApplication
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { SpotifyService.Instance.FlushPersistentCache(); } catch { }
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_init.log");
         try { File.AppendAllText(logFile, $"[{DateTime.Now:HH:mm:ss.fff}] OnExit called! ExitCode={e.ApplicationExitCode}\nStack:\n{Environment.StackTrace}\n"); } catch { }

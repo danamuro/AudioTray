@@ -118,6 +118,14 @@ public partial class FlyoutWindow : Window
 
     private string? _currentSpotifyTrackId = null;
 
+    private string _currentSourceKey = string.Empty;
+
+    private string _lastSpotifyCheckKey = string.Empty;
+
+    private double _currentDurationSeconds = 0;
+
+    private bool _spotifyToggleInProgress = false;
+
     private CancellationTokenSource? _spotifyCheckCts;
 
     public event Action<bool, bool>? SpotifyMatchStateChanged;
@@ -358,7 +366,9 @@ public partial class FlyoutWindow : Window
 
                     _currentSpotifyTrackId = null;
 
-                    TriggerLiveSpotifyLikedCheck(_currentTrackKey);
+                    _lastSpotifyCheckKey = string.Empty;
+
+                    TriggerLiveSpotifyLikedCheck(_currentTrackKey, _mediaManager.GetCurrentSelectedSession(), forceLikedRefresh: true, delayMs: 250);
 
                 }
 
@@ -1118,6 +1128,12 @@ public partial class FlyoutWindow : Window
 
             _currentTrackKey = string.Empty;
 
+            _currentSourceKey = string.Empty;
+
+            _lastSpotifyCheckKey = string.Empty;
+
+            _currentSpotifyTrackId = null;
+
             _isCurrentTrackLiked = false;
 
             _spotifyCheckCts?.Cancel();
@@ -1198,17 +1214,35 @@ public partial class FlyoutWindow : Window
 
         _currentTitle = session.Title ?? string.Empty;
 
+        _currentDurationSeconds = session.Duration.TotalSeconds;
+
         string newTrackKey = GetTrackKey(session.Artist, session.Title);
+
+        string newSourceKey = $"{session.Id}|{session.AppId}";
+
+        int durationBucket = session.Duration.TotalSeconds >= 30
+            ? (int)(Math.Round(session.Duration.TotalSeconds / 5.0) * 5)
+            : 0;
+
+        string spotifyCheckKey = $"{newSourceKey}|{newTrackKey}|{durationBucket}";
 
 
 
         bool trackChanged = !string.Equals(_currentTrackKey, newTrackKey, StringComparison.OrdinalIgnoreCase);
 
-        if (trackChanged)
+        bool sourceChanged = !string.Equals(_currentSourceKey, newSourceKey, StringComparison.OrdinalIgnoreCase);
+
+        bool spotifyIdentityChanged = !string.Equals(_lastSpotifyCheckKey, spotifyCheckKey, StringComparison.OrdinalIgnoreCase);
+
+
+
+        if (trackChanged || sourceChanged)
 
         {
 
             _currentTrackKey = newTrackKey;
+
+            _currentSourceKey = newSourceKey;
 
             _currentSpotifyTrackId = null;
 
@@ -1218,37 +1252,47 @@ public partial class FlyoutWindow : Window
 
 
 
-        // Si es la app de Spotify de escritorio, habilitar el corazón inmediatamente
         if (isSpotifyApp)
         {
             BtnSpotifyHeart.Visibility = Visibility.Visible;
             BtnSpotifyHeart.IsEnabled = true;
-            bool isLikedLocally = !string.IsNullOrEmpty(_currentTrackKey) && 
-                                  AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
-            _isCurrentTrackLiked = isLikedLocally;
-            UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-        }
-        else
-        {
-            // Para cualquier otra app (YouTube, navegador, VLC, etc.):
-            // Mantener visible pero deshabilitado mientras busca en Spotify; se habilitará al confirmar coincidencia
-            if (string.IsNullOrEmpty(_currentSpotifyTrackId))
+            if (trackChanged || sourceChanged)
             {
-                SetSpotifyHeartDisabled("Buscando coincidencia en Spotify...");
+                bool isLikedLocally = !string.IsNullOrEmpty(_currentTrackKey) &&
+                                      AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
+                _isCurrentTrackLiked = isLikedLocally;
+                UpdateSpotifyHeartUI(_isCurrentTrackLiked);
             }
         }
+        else if (trackChanged || sourceChanged)
+        {
+            // Para fuentes externas se habilita al confirmar coincidencia.
+            // Si la radio no manda artista/canción, no se consulta Spotify.
+            var (cleanArtist, cleanTitle) = SpotifyService.PrepareSearchTerms(session.Artist, session.Title);
+            string tooltip = string.IsNullOrWhiteSpace(cleanTitle)
+                ? "La fuente no envía artista ni canción"
+                : SpotifyService.IsGenericArtist(cleanArtist)
+                    ? "Sin artista: no se busca solo por título"
+                    : "Buscando coincidencia en Spotify...";
+            SetSpotifyHeartDisabled(tooltip);
+        }
 
 
 
-        if (SpotifyService.Instance.CanRecognizeTracks || isSpotifyApp)
+        // La revisión local de Windows puede llegar cada segundo por la
+        // posición de reproducción, pero Spotify solo se consulta cuando
+        // cambia la fuente, la canción o su duración.
+        if (spotifyIdentityChanged && (SpotifyService.Instance.CanRecognizeTracks || isSpotifyApp))
 
         {
+
+            _lastSpotifyCheckKey = spotifyCheckKey;
 
             TriggerLiveSpotifyLikedCheck(newTrackKey, session);
 
         }
 
-        else
+        else if (!SpotifyService.Instance.CanRecognizeTracks && !isSpotifyApp)
 
         {
 
@@ -1418,26 +1462,30 @@ public partial class FlyoutWindow : Window
     {
         if (string.IsNullOrEmpty(_currentTrackKey)) return;
 
-        // Si ya tenemos el trackId resuelto y el estado liked en caché vigente (o la API está en cooldown),
-        // evitar llamadas redundantes a la API de Spotify al simplemente abrir el flyout.
-        if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
+        // Al abrir, solo se refresca "Me gusta" si el dato guardado tiene
+        // más de 24 horas. Si todavía no hay ID, se intenta detectar.
+        bool needsLikedRefresh = string.IsNullOrEmpty(_currentSpotifyTrackId) ||
+                                 SpotifyService.Instance.IsCachedLikedStatusStale(_currentSpotifyTrackId);
+        if (!needsLikedRefresh)
         {
             var cachedLiked = SpotifyService.Instance.TryGetCachedLikedStatus(_currentSpotifyTrackId);
             if (cachedLiked.HasValue)
             {
                 _isCurrentTrackLiked = cachedLiked.Value;
+                BtnSpotifyHeart.Visibility = Visibility.Visible;
+                BtnSpotifyHeart.IsEnabled = true;
                 UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-                return;
             }
+            return;
+        }
 
-            if (SpotifyService.Instance.IsApiRateLimited)
-            {
-                return;
-            }
+        if (SpotifyService.Instance.IsApiRateLimited && !string.IsNullOrEmpty(_currentSpotifyTrackId))
+        {
+            return;
         }
 
         var sel = _mediaManager.GetCurrentSelectedSession();
-        TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel);
+        TriggerLiveSpotifyLikedCheck(_currentTrackKey, sel, forceLikedRefresh: true, delayMs: 250);
     }
 
 
@@ -1676,464 +1724,330 @@ public partial class FlyoutWindow : Window
 
 
     private async void BtnSpotifyHeart_Click(object sender, RoutedEventArgs e)
-
     {
+        if (_spotifyToggleInProgress) return;
+        _spotifyToggleInProgress = true;
+        bool previousLiked = _isCurrentTrackLiked;
+        string clickedTrackKey = _currentTrackKey;
 
         try
         {
             var session = _mediaManager.GetCurrentSelectedSession();
-            bool isSpotifyApp = session != null && 
+            bool isSpotifyApp = session != null &&
                 (session.DisplayName.Equals("Spotify", StringComparison.OrdinalIgnoreCase)
                  || session.AppId.ToLowerInvariant().Contains("spotify"));
+            string artistSnapshot = _currentArtist;
+            string titleSnapshot = _currentTitle;
+            double durationSnapshot = _currentDurationSeconds;
+            bool targetState = !previousLiked;
 
-            // 1. Si la API oficial de Spotify está conectada:
+            // 1. API oficial: SetTrackLikedAsync primero consulta el estado
+            // real. Si ya la marcaste desde el celular, no hace un segundo
+            // guardado ni la quita por error.
             if (SpotifyService.Instance.IsConnected)
             {
                 string? trackId = _currentSpotifyTrackId;
                 if (string.IsNullOrEmpty(trackId))
                 {
-                    if (isSpotifyApp)
+                    var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(
+                        artistSnapshot, titleSnapshot, isSpotifyApp, durationSnapshot);
+                    trackId = details?.Id;
+                    if (string.Equals(_currentTrackKey, clickedTrackKey, StringComparison.OrdinalIgnoreCase))
                     {
-                        var cur = await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
-                        trackId = cur?.Id;
+                        _currentSpotifyTrackId = trackId;
                     }
-                    else
-                    {
-                        trackId = await SpotifyService.Instance.ResolveTrackIdAsync(_currentArtist, _currentTitle, false);
-                    }
-                    _currentSpotifyTrackId = trackId;
                 }
 
                 if (!string.IsNullOrEmpty(trackId))
                 {
-                    bool targetState = !_isCurrentTrackLiked;
-                    _isCurrentTrackLiked = targetState;
-                    UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-                    var apiResult = await SpotifyService.Instance.ToggleTrackLikedAsync(trackId, !targetState);
+                    var apiResult = await SpotifyService.Instance.SetTrackLikedAsync(trackId, targetState);
                     if (apiResult.HasValue)
                     {
-                        _isCurrentTrackLiked = apiResult.Value;
-                        UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-                        if (!string.IsNullOrEmpty(_currentTrackKey))
+                        if (string.Equals(_currentTrackKey, clickedTrackKey, StringComparison.OrdinalIgnoreCase))
                         {
-                            if (_isCurrentTrackLiked)
-                                AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey);
-                            else
-                                AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey);
-                            AppSettings.Current.Save();
+                            _isCurrentTrackLiked = apiResult.Value;
+                            BtnSpotifyHeart.Visibility = Visibility.Visible;
+                            BtnSpotifyHeart.IsEnabled = true;
+                            UpdateSpotifyHeartUI(_isCurrentTrackLiked);
                         }
+
+                        if (apiResult.Value)
+                            AppSettings.Current.SpotifyLikedTracks.Add(clickedTrackKey);
+                        else
+                            AppSettings.Current.SpotifyLikedTracks.Remove(clickedTrackKey);
+                        AppSettings.Current.Save();
                         return;
                     }
+
+                    // Si la API está conectada pero no pudo confirmar el
+                    // estado real, no se usa un clic ciego en Spotify: eso
+                    // podría quitar un favorito ya marcado desde el celular.
+                    if (string.Equals(_currentTrackKey, clickedTrackKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _isCurrentTrackLiked = previousLiked;
+                        UpdateSpotifyHeartUI(_isCurrentTrackLiked);
+                    }
+                    LogSpotifyDebug("BtnSpotifyHeart_Click: API could not confirm liked state; skipping blind UIA toggle.");
+                    return;
                 }
             }
 
+            // 2. Sin API conectada, solo se usa la app de Spotify si su
+            // estado visible se puede leer y es distinto al deseado.
+            if (!isSpotifyApp) return;
 
-
-            // Fallback (UIA + Shift+Alt+B si la API no está configurada o falló)
+            bool? uiaLiked = CheckSpotifyLiveLikedStatus();
+            if (!uiaLiked.HasValue)
+            {
+                LogSpotifyDebug("BtnSpotifyHeart_Click: UIA liked state unknown; skipping blind toggle.");
+                return;
+            }
+            if (uiaLiked.Value == targetState)
+            {
+                _isCurrentTrackLiked = targetState;
+                UpdateSpotifyHeartUI(_isCurrentTrackLiked);
+                if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
+                {
+                    SpotifyService.Instance.RememberLikedStatus(_currentSpotifyTrackId, targetState);
+                }
+                return;
+            }
 
             bool invokedViaUia = false;
-
             IntPtr spotifyHwnd = FindSpotifyWindow();
 
-
-
             if (spotifyHwnd != IntPtr.Zero)
-
             {
-
                 try
-
                 {
-
                     var root = AutomationElement.FromHandle(spotifyHwnd);
-
                     if (root != null)
-
                     {
-
                         var cond = new OrCondition(
-
                             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-
                             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox)
-
                         );
 
                         var elements = root.FindAll(TreeScope.Descendants, cond);
 
                         foreach (AutomationElement el in elements)
-
                         {
-
                             string name = (el.Current.Name ?? string.Empty).Trim();
-
                             string autoId = (el.Current.AutomationId ?? string.Empty).Trim();
 
                             if (IsSidebarOrNavigationButton(name, autoId)) continue;
 
                             if (IsTrackLikeButtonCandidate(name, "", autoId))
-
                             {
-
                                 if (el.TryGetCurrentPattern(InvokePattern.Pattern, out object? inv) && inv is InvokePattern invoke)
-
                                 {
-
                                     invoke.Invoke();
-
                                     invokedViaUia = true;
-
                                     LogSpotifyDebug($"BtnSpotifyHeart_Click: invoked directly via UIA button '{name}'");
-
                                     break;
-
                                 }
-
                             }
-
                         }
-
                     }
-
                 }
-
                 catch { }
-
             }
 
-
-
             if (!invokedViaUia)
-
             {
-
                 var origHwnd = GetForegroundWindow();
 
                 if (spotifyHwnd != IntPtr.Zero)
-
                 {
-
                     SetForegroundWindow(spotifyHwnd);
-
                     await Task.Delay(40);
-
                 }
-
-
-
-                // Enviar Shift + Alt + B
 
                 keybd_event(VK_SHIFT, 0, 0, 0);
-
                 keybd_event(VK_MENU, 0, 0, 0);
-
                 keybd_event(VK_B, 0, 0, 0);
-
                 keybd_event(VK_B, 0, KEYEVENTF_KEYUP, 0);
-
                 keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
-
                 keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0);
 
-
-
                 if (origHwnd != IntPtr.Zero)
-
                 {
-
                     await Task.Delay(40);
-
                     SetForegroundWindow(origHwnd);
-
                 }
-
             }
 
-
-
-            // Alternar estado visual de favoritos inmediatamente
-
-            _isCurrentTrackLiked = !_isCurrentTrackLiked;
-
+            _isCurrentTrackLiked = targetState;
             UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-
-
-            if (!string.IsNullOrEmpty(_currentTrackKey))
-
+            if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
             {
-
-                if (_isCurrentTrackLiked)
-
-                {
-
-                    AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey);
-
-                }
-
-                else
-
-                {
-
-                    AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey);
-
-                }
-
-                AppSettings.Current.Save();
-
-
-
-                // Re-verificar tras 500ms para asegurar sincronización con la app de Spotify
-
-                _ = Task.Run(async () =>
-
-                {
-
-                    await Task.Delay(500);
-
-                    Dispatcher.Invoke(() => TriggerLiveSpotifyLikedCheck(_currentTrackKey));
-
-                });
-
+                SpotifyService.Instance.RememberLikedStatus(_currentSpotifyTrackId, targetState);
             }
 
+            if (!string.IsNullOrEmpty(clickedTrackKey))
+            {
+                if (targetState)
+                    AppSettings.Current.SpotifyLikedTracks.Add(clickedTrackKey);
+                else
+                    AppSettings.Current.SpotifyLikedTracks.Remove(clickedTrackKey);
+                AppSettings.Current.Save();
+            }
         }
-
         catch (Exception ex)
-
         {
-
             System.Diagnostics.Debug.WriteLine($"[SpotifyHeart] Error: {ex.Message}");
-
         }
-
+        finally
+        {
+            _spotifyToggleInProgress = false;
+        }
     }
 
 
 
-    private void TriggerLiveSpotifyLikedCheck(string trackKey, MediaSessionItem? session = null)
-
+    private void TriggerLiveSpotifyLikedCheck(
+        string trackKey,
+        MediaSessionItem? session = null,
+        bool forceLikedRefresh = false,
+        int delayMs = 2000)
     {
-
         _spotifyCheckCts?.Cancel();
-
         _spotifyCheckCts = new CancellationTokenSource();
-
         var token = _spotifyCheckCts.Token;
 
-
+        // Snapshot: los metadatos pueden cambiar mientras esperamos a que
+        // la radio los estabilice; no se deben mezclar dos canciones.
+        string artistSnapshot = session?.Artist ?? _currentArtist;
+        string titleSnapshot = session?.Title ?? _currentTitle;
+        double durationSnapshot = session?.Duration.TotalSeconds ?? _currentDurationSeconds;
+        string? sessionIdSnapshot = session?.Id;
+        string? appIdSnapshot = session?.AppId;
+        string? displayNameSnapshot = session?.DisplayName;
 
         _ = Task.Run(async () =>
-
         {
-
             try
-
             {
+                await Task.Delay(delayMs, token);
+                if (token.IsCancellationRequested) return;
 
-                await Task.Delay(250, token);
+                bool isSpotifyApp =
+                    string.Equals(displayNameSnapshot, "Spotify", StringComparison.OrdinalIgnoreCase) ||
+                    (appIdSnapshot?.ToLowerInvariant().Contains("spotify") == true);
+
+                LogSpotifyDebug($"[TriggerLive] app='{displayNameSnapshot}' isSpotifyApp={isSpotifyApp} artist='{artistSnapshot}' title='{titleSnapshot}'");
+
+                var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(
+                    artistSnapshot, titleSnapshot, isSpotifyApp, durationSnapshot);
 
                 if (token.IsCancellationRequested) return;
 
-
-
-                session ??= _mediaManager.GetCurrentSelectedSession();
-
-                bool isSpotifyApp = session != null && 
-                    (session.DisplayName.Equals("Spotify", StringComparison.OrdinalIgnoreCase)
-                     || session.AppId.ToLowerInvariant().Contains("spotify"));
-
-                LogSpotifyDebug($"[TriggerLive] app='{session?.DisplayName}' isSpotifyApp={isSpotifyApp} artist='{_currentArtist}' title='{_currentTitle}'");
-
-                if (!isSpotifyApp)
+                if (details == null || string.IsNullOrEmpty(details.Id))
                 {
-                    IntPtr spotifyHwnd = FindSpotifyWindow();
-                    if (spotifyHwnd != IntPtr.Zero && (_currentTrackKey?.ToLowerInvariant().Contains("spotify") == true || session?.DisplayName?.ToLowerInvariant().Contains("spotify") == true))
+                    if (isSpotifyApp && !SpotifyService.Instance.IsConnected)
                     {
-                        isSpotifyApp = true;
-                    }
-                }
-
-                // ================================================================
-                // ENFOQUE DEDICADO PARA CUANDO EL AUDIO PROVIENE DE SPOTIFY
-                // ================================================================
-                if (isSpotifyApp)
-                {
-                    Dispatcher.Invoke(() =>
-                    {
-                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
+                        bool? uiaLiked = CheckSpotifyLiveLikedStatus();
+                        if (uiaLiked.HasValue && !token.IsCancellationRequested)
                         {
-                            BtnSpotifyHeart.Visibility = Visibility.Visible;
-                            BtnSpotifyHeart.IsEnabled = true;
-                        }
-                    });
-
-                    bool? liveLiked = null;
-
-                    // A. Si la API oficial está conectada, usar caché si existe o obtener la pista EXACTA en reproducción
-                    if (SpotifyService.Instance.IsConnected)
-                    {
-                        if (!string.IsNullOrEmpty(_currentSpotifyTrackId))
-                        {
-                            liveLiked = SpotifyService.Instance.TryGetCachedLikedStatus(_currentSpotifyTrackId);
-                        }
-
-                        if (!liveLiked.HasValue && !SpotifyService.Instance.IsApiRateLimited)
-                        {
-                            var playing = !string.IsNullOrEmpty(_currentSpotifyTrackId)
-                                ? null
-                                : await SpotifyService.Instance.GetCurrentlyPlayingTrackAsync();
-
-                            string? resolvedId = !string.IsNullOrEmpty(_currentSpotifyTrackId)
-                                ? _currentSpotifyTrackId
-                                : playing?.Id;
-
-                            if (!string.IsNullOrEmpty(resolvedId) && !token.IsCancellationRequested)
+                            Dispatcher.Invoke(() =>
                             {
-                                _currentSpotifyTrackId = resolvedId;
-                                liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(resolvedId);
-                                LogSpotifyDebug($"[SpotifyApp] Exact track {resolvedId} CheckIsLiked -> {liveLiked}");
-
-                                if (playing != null && !string.IsNullOrEmpty(playing.ArtworkUrl))
-                                {
-                                    Dispatcher.Invoke(() =>
-                                    {
-                                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            ApplyResolvedArtwork(playing.ArtworkUrl, session);
-                                        }
-                                    });
-                                }
-                            }
-                        }
-                    }
-
-                    // B. Si la API no devolvió estado 'liked' o no está conectada, consultar directamente la app de Spotify mediante UI Automation
-                    if (!liveLiked.HasValue && !token.IsCancellationRequested)
-                    {
-                        liveLiked = CheckSpotifyLiveLikedStatus();
-                        LogSpotifyDebug($"[SpotifyApp] UI Automation live liked status -> {liveLiked}");
-                    }
-
-                    // C. Aplicar el estado a la interfaz
-                    if (!token.IsCancellationRequested)
-                    {
-                        Dispatcher.Invoke(() =>
-                        {
-                            if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-                            {
+                                if (!string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase)) return;
                                 BtnSpotifyHeart.Visibility = Visibility.Visible;
                                 BtnSpotifyHeart.IsEnabled = true;
-                                bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
-                                _isCurrentTrackLiked = liveLiked ?? isLocallyLiked;
+                                _isCurrentTrackLiked = uiaLiked.Value;
                                 UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-                                if (!string.IsNullOrEmpty(_currentTrackKey))
+                                if (_isCurrentTrackLiked)
                                 {
-                                    if (_isCurrentTrackLiked)
-                                    {
-                                        if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
-                                            AppSettings.Current.Save();
-                                    }
-                                    else if (liveLiked.HasValue && !liveLiked.Value)
-                                    {
-                                        if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
-                                            AppSettings.Current.Save();
-                                    }
+                                    if (AppSettings.Current.SpotifyLikedTracks.Add(trackKey)) AppSettings.Current.Save();
                                 }
-                            }
-                        });
+                                else if (AppSettings.Current.SpotifyLikedTracks.Remove(trackKey))
+                                {
+                                    AppSettings.Current.Save();
+                                }
+                            });
+                        }
                     }
-
-                    return;
-                }
-
-                // ================================================================
-                // ENFOQUE PARA FUENTES EXTERNAS (YouTube, Edge, Chrome, VLC, Radio, etc.)
-                // ================================================================
-                bool? externalLiveLiked = null;
-                var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(_currentArtist, _currentTitle, false);
-                if (details != null && !string.IsNullOrEmpty(details.Id) && !token.IsCancellationRequested)
-                {
-                    _currentSpotifyTrackId = details.Id;
-
-                    // Si la sesión no tenía carátula (o solo tenía la genérica predeterminada), aplicar la carátula oficial de Spotify
-                    if (!string.IsNullOrEmpty(details.ArtworkUrl))
+                    else if (!isSpotifyApp)
                     {
                         Dispatcher.Invoke(() =>
                         {
-                            if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-                            {
-                                ApplyResolvedArtwork(details.ArtworkUrl, session);
-                            }
+                            if (!string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase)) return;
+                            _currentSpotifyTrackId = null;
+                            var (cleanArtist, cleanTitle) = SpotifyService.PrepareSearchTerms(artistSnapshot, titleSnapshot);
+                            string tooltip = string.IsNullOrWhiteSpace(cleanTitle)
+                                ? "La fuente no envía artista ni canción"
+                                : SpotifyService.IsGenericArtist(cleanArtist)
+                                    ? "Sin artista: no se busca solo por título"
+                                    : "No se encontró coincidencia en Spotify";
+                            SetSpotifyHeartDisabled(tooltip);
                         });
                     }
-
-                    if (SpotifyService.Instance.IsConnected)
-                    {
-                        externalLiveLiked = await SpotifyService.Instance.CheckIsLikedAsync(details.Id);
-                    }
-
-                    // Coincidencia confirmada en Spotify: mostrar botón de corazón
-                    Dispatcher.Invoke(() =>
-                    {
-                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-                        {
-                            BtnSpotifyHeart.Visibility = Visibility.Visible;
-                            BtnSpotifyHeart.IsEnabled = true;
-                            bool isLocallyLiked = !string.IsNullOrEmpty(_currentTrackKey) && AppSettings.Current.SpotifyLikedTracks.Contains(_currentTrackKey);
-                            _isCurrentTrackLiked = externalLiveLiked ?? isLocallyLiked;
-                            UpdateSpotifyHeartUI(_isCurrentTrackLiked);
-
-                            if (!string.IsNullOrEmpty(_currentTrackKey))
-                            {
-                                if (_isCurrentTrackLiked)
-                                {
-                                    if (AppSettings.Current.SpotifyLikedTracks.Add(_currentTrackKey))
-                                        AppSettings.Current.Save();
-                                }
-                                else if (externalLiveLiked.HasValue && !externalLiveLiked.Value)
-                                {
-                                    if (AppSettings.Current.SpotifyLikedTracks.Remove(_currentTrackKey))
-                                        AppSettings.Current.Save();
-                                }
-                            }
-                        }
-                    });
                     return;
                 }
-                else
+
+                bool? liveLiked = SpotifyService.Instance.TryGetCachedLikedStatus(details.Id);
+                bool shouldRefreshLiked = forceLikedRefresh &&
+                    SpotifyService.Instance.IsCachedLikedStatusStale(details.Id);
+
+                if (SpotifyService.Instance.IsConnected && (!liveLiked.HasValue || shouldRefreshLiked))
                 {
-                    // No se encontró coincidencia en Spotify
-                    Dispatcher.Invoke(() =>
-                    {
-                        if (string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _currentSpotifyTrackId = null;
-                            if (!isSpotifyApp)
-                            {
-                                SetSpotifyHeartDisabled("No se encontró coincidencia en Spotify o no hay conexión");
-                            }
-                        }
-                    });
+                    liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(
+                        details.Id,
+                        forceRefresh: shouldRefreshLiked);
                 }
 
-            }
+                if (!liveLiked.HasValue && isSpotifyApp && !SpotifyService.Instance.IsConnected)
+                {
+                    liveLiked = CheckSpotifyLiveLikedStatus();
+                    if (liveLiked.HasValue)
+                    {
+                        SpotifyService.Instance.RememberLikedStatus(details.Id, liveLiked.Value);
+                    }
+                }
 
+                if (token.IsCancellationRequested) return;
+
+                Dispatcher.Invoke(() =>
+                {
+                    if (!string.Equals(_currentTrackKey, trackKey, StringComparison.OrdinalIgnoreCase)) return;
+
+                    _currentSpotifyTrackId = details.Id;
+                    BtnSpotifyHeart.Visibility = Visibility.Visible;
+                    BtnSpotifyHeart.IsEnabled = true;
+
+                    bool isLocallyLiked = AppSettings.Current.SpotifyLikedTracks.Contains(trackKey);
+                    _isCurrentTrackLiked = liveLiked ?? isLocallyLiked;
+                    UpdateSpotifyHeartUI(_isCurrentTrackLiked);
+
+                    if (liveLiked.HasValue)
+                    {
+                        if (liveLiked.Value)
+                        {
+                            if (AppSettings.Current.SpotifyLikedTracks.Add(trackKey)) AppSettings.Current.Save();
+                        }
+                        else if (AppSettings.Current.SpotifyLikedTracks.Remove(trackKey))
+                        {
+                            AppSettings.Current.Save();
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(details.ArtworkUrl))
+                    {
+                        var currentSession = _mediaManager.GetCurrentSelectedSession();
+                        if (currentSession != null &&
+                            string.Equals(currentSession.Id, sessionIdSnapshot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ApplyResolvedArtwork(details.ArtworkUrl, currentSession);
+                        }
+                    }
+                });
+            }
             catch (OperationCanceledException) { }
-
             catch (Exception ex)
-
             {
-
                 LogSpotifyDebug($"TriggerLiveSpotifyLikedCheck exception: {ex.Message}");
-
             }
-
         }, token);
-
     }
 
 
