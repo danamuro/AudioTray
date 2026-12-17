@@ -101,7 +101,7 @@ public class SpotifyService
     private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> _likedCheckInFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _cacheSaveLock = new();
     private readonly object _cacheFileLock = new();
-    private Timer? _cacheSaveTimer;
+    private System.Threading.Timer? _cacheSaveTimer;
 
     private readonly SemaphoreSlim _authLock = new(1, 1);
     private readonly SemaphoreSlim _appTokenLock = new(1, 1);
@@ -178,7 +178,7 @@ public class SpotifyService
         lock (_cacheSaveLock)
         {
             _cacheSaveTimer?.Dispose();
-            _cacheSaveTimer = new Timer(_ => SavePersistentCache(), null, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
+            _cacheSaveTimer = new System.Threading.Timer(_ => SavePersistentCache(), null, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
         }
     }
 
