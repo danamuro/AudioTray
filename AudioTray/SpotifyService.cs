@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,6 +25,7 @@ public class SpotifyTrackDetails
     public string? ArtworkUrl { get; set; }
     public string? SpotifyUri { get; set; }
     public int Popularity { get; set; }
+    public int DurationMs { get; set; }
 }
 
 /// <summary>
@@ -1195,7 +1196,8 @@ public class SpotifyService
             ? uriProp.GetString() ?? $"spotify:track:{id}"
             : $"spotify:track:{id}";
 
-        int popularity = itemEl.TryGetProperty("popularity", out var popProp) ? popProp.GetInt32() : 0;
+        int popularity = itemEl.TryGetProperty("popularity", out var popProp) && popProp.ValueKind == JsonValueKind.Number && popProp.TryGetInt32(out int popValue) ? popValue : 0;
+        int durationMs = itemEl.TryGetProperty("duration_ms", out var durationProp) && durationProp.ValueKind == JsonValueKind.Number && durationProp.TryGetInt32(out int durationValue) ? durationValue : 0;
 
         return new SpotifyTrackDetails
         {
@@ -1205,7 +1207,8 @@ public class SpotifyService
             AlbumName = albumName,
             ArtworkUrl = artworkUrl,
             SpotifyUri = trackUri,
-            Popularity = popularity
+            Popularity = popularity,
+            DurationMs = durationMs
         };
     }
 
@@ -1234,10 +1237,58 @@ public class SpotifyService
         return entry.Details;
     }
 
+    /// <summary>
+    /// Busca la misma canción en el caché aunque haya sido detectada desde
+    /// otra fuente. La radio guarda la clave sin duración y Spotify con
+    /// duración; sin este cruce, la misma canción gastaría otra petición al
+    /// cambiar de fuente. Cuando Spotify informa la duración, solo se
+    /// reutiliza si la duración guardada coincide (margen de 5 s), para no
+    /// confundir versiones distintas con el mismo artista y título.
+    /// </summary>
+    private SpotifyTrackDetails? TryGetCachedTrackByIdentity(
+        string? artist,
+        string? title,
+        double durationSeconds = 0,
+        bool countHit = true)
+    {
+        var (cleanArtist, cleanTitle) = PrepareSearchTerms(artist, title);
+        if (string.IsNullOrWhiteSpace(cleanArtist) || string.IsNullOrWhiteSpace(cleanTitle)) return null;
+
+        string prefix = $"{NormalizeForMatch(cleanArtist)}|{NormalizeForMatch(cleanTitle)}|";
+        var candidates = _trackDetailsCache.Values
+            .Where(e => e.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                        e.Details != null && !string.IsNullOrWhiteSpace(e.Details.Id));
+
+        CachedTrackEntry? best;
+        if (durationSeconds >= 30)
+        {
+            double durationMs = durationSeconds * 1000.0;
+            best = candidates
+                .Where(e => e.Details.DurationMs > 0 && Math.Abs(e.Details.DurationMs - durationMs) <= 5000)
+                .OrderBy(e => Math.Abs(e.Details.DurationMs - durationMs))
+                .ThenByDescending(e => e.LastSeenUtc)
+                .FirstOrDefault();
+        }
+        else
+        {
+            best = candidates.OrderByDescending(e => e.LastSeenUtc).FirstOrDefault();
+        }
+
+        if (best == null) return null;
+        if (countHit)
+        {
+            best.LastSeenUtc = DateTime.UtcNow;
+            best.HitCount++;
+            SchedulePersistentCacheSave();
+        }
+        return best.Details;
+    }
+
     public SpotifyTrackDetails? GetCachedResult(string? artist, string? title, double durationSeconds = 0)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;
-        return TryGetCachedTrack(BuildCacheKey(artist, title, durationSeconds));
+        return TryGetCachedTrack(BuildCacheKey(artist, title, durationSeconds))
+               ?? TryGetCachedTrackByIdentity(artist, title, durationSeconds);
     }
 
     public async Task<string?> FetchAlbumArtAsync(string? artist, string? title)
@@ -1260,7 +1311,8 @@ public class SpotifyService
         if (!string.IsNullOrWhiteSpace(artist) && !string.IsNullOrWhiteSpace(title))
         {
             cacheKey = BuildCacheKey(artist, title, durationSeconds);
-            var cached = TryGetCachedTrack(cacheKey);
+            var cached = TryGetCachedTrack(cacheKey)
+                         ?? TryGetCachedTrackByIdentity(artist, title, durationSeconds);
             if (cached != null) return cached;
         }
 
@@ -1337,7 +1389,8 @@ public class SpotifyService
         // En fuentes externas la duración de una radio/stream puede variar;
         // no debe impedir reutilizar la misma canción ya detectada.
         string cacheKey = BuildCacheKey(cleanArtist, cleanTitle, isSpotifySource ? durationSeconds : 0);
-        var cached = TryGetCachedTrack(cacheKey);
+        var cached = TryGetCachedTrack(cacheKey)
+                     ?? TryGetCachedTrackByIdentity(cleanArtist, cleanTitle, isSpotifySource ? durationSeconds : 0);
         if (cached != null) return cached;
 
         string inFlightKey = $"{(isSpotifySource ? "spotify" : "external")}|{cacheKey}";
@@ -1360,7 +1413,8 @@ public class SpotifyService
         bool isSpotifySource,
         double durationSeconds)
     {
-        var cached = TryGetCachedTrack(cacheKey, countHit: false);
+        var cached = TryGetCachedTrack(cacheKey, countHit: false)
+                     ?? TryGetCachedTrackByIdentity(cleanArtist, cleanTitle, isSpotifySource ? durationSeconds : 0, countHit: false);
         if (cached != null) return cached;
 
         if (isSpotifySource)
