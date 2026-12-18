@@ -1462,8 +1462,9 @@ public partial class FlyoutWindow : Window
     {
         if (string.IsNullOrEmpty(_currentTrackKey)) return;
 
-        // Al abrir, solo se refresca "Me gusta" si el dato guardado tiene
-        // más de 24 horas. Si todavía no hay ID, se intenta detectar.
+        // Al abrir, se refresca "Me gusta" si el dato guardado venció:
+        // un "no favorito" de más de 1 hora o un "favorito" de más de
+        // 24 horas. Si todavía no hay ID, se intenta detectar.
         bool needsLikedRefresh = string.IsNullOrEmpty(_currentSpotifyTrackId) ||
                                  SpotifyService.Instance.IsCachedLikedStatusStale(_currentSpotifyTrackId);
         if (!needsLikedRefresh)
@@ -1937,6 +1938,19 @@ public partial class FlyoutWindow : Window
 
                 LogSpotifyDebug($"[TriggerLive] app='{displayNameSnapshot}' isSpotifyApp={isSpotifyApp} artist='{artistSnapshot}' title='{titleSnapshot}'");
 
+                // Sincronización ocasional de "Me gusta": después de esto,
+                // el corazón se pinta desde el caché local sin gastar una
+                // petición por canción. También deja en caché los IDs
+                // exactos de las versiones favoritas. Si la fuente no manda
+                // artista/canción, no se gasta ninguna petición.
+                var (syncArtist, syncTitle) = SpotifyService.PrepareSearchTerms(artistSnapshot, titleSnapshot);
+                if (isSpotifyApp ||
+                    (!string.IsNullOrWhiteSpace(syncTitle) && !SpotifyService.IsGenericArtist(syncArtist)))
+                {
+                    await SpotifyService.Instance.EnsureLikedSongsSyncedAsync();
+                    if (token.IsCancellationRequested) return;
+                }
+
                 var details = await SpotifyService.Instance.ResolveTrackDetailsAsync(
                     artistSnapshot, titleSnapshot, isSpotifyApp, durationSnapshot);
 
@@ -1986,14 +2000,16 @@ public partial class FlyoutWindow : Window
                 }
 
                 bool? liveLiked = SpotifyService.Instance.TryGetCachedLikedStatus(details.Id);
-                bool shouldRefreshLiked = forceLikedRefresh &&
-                    SpotifyService.Instance.IsCachedLikedStatusStale(details.Id);
+                bool shouldRefreshLiked = SpotifyService.Instance.ShouldRefreshLikedStatus(
+                    details.Id,
+                    forceRefresh: forceLikedRefresh);
 
-                if (SpotifyService.Instance.IsConnected && (!liveLiked.HasValue || shouldRefreshLiked))
+                if (SpotifyService.Instance.IsConnected && shouldRefreshLiked)
                 {
-                    liveLiked = await SpotifyService.Instance.CheckIsLikedAsync(
+                    bool? refreshedLiked = await SpotifyService.Instance.CheckIsLikedAsync(
                         details.Id,
-                        forceRefresh: shouldRefreshLiked);
+                        forceRefresh: true);
+                    if (refreshedLiked.HasValue) liveLiked = refreshedLiked;
                 }
 
                 if (!liveLiked.HasValue && isSpotifyApp && !SpotifyService.Instance.IsConnected)

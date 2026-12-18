@@ -26,6 +26,9 @@ public class SpotifyTrackDetails
     public string? SpotifyUri { get; set; }
     public int Popularity { get; set; }
     public int DurationMs { get; set; }
+    // True when the ID came from Spotify itself (currently-playing or the
+    // user's Liked Songs), not from a radio/external search guess.
+    public bool IsExactSpotifyTrack { get; set; }
 }
 
 /// <summary>
@@ -52,6 +55,11 @@ public class SpotifyService
     private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromDays(7);
     private static readonly TimeSpan TemporaryFailureCooldown = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan LikedStatusRefreshAge = TimeSpan.FromHours(24);
+    private static readonly TimeSpan LikedFalseRefreshAge = TimeSpan.FromHours(1);
+    private static readonly TimeSpan LikedIncrementalSyncAge = TimeSpan.FromHours(24);
+    private static readonly TimeSpan LikedFullSyncAge = TimeSpan.FromDays(7);
+    private const int LikedSyncPageSize = 50;
+    private const int LikedFullSyncMaxTracks = 1000;
 
     private static readonly string PersistentCacheFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -89,6 +97,10 @@ public class SpotifyService
         public List<CachedTrackEntry> Tracks { get; set; } = new();
         public List<CachedNegativeEntry> Negative { get; set; } = new();
         public List<CachedLikedEntry> Liked { get; set; } = new();
+        public List<string> LikedTrackIds { get; set; } = new();
+        public DateTime LikedSyncUtc { get; set; } = DateTime.MinValue;
+        public bool LikedSyncComplete { get; set; }
+        public int LikedTotal { get; set; }
         public DateTime ApiBlockedUntilUtc { get; set; } = DateTime.MinValue;
         public bool IsQuotaExceeded { get; set; }
     }
@@ -100,6 +112,12 @@ public class SpotifyService
     private readonly ConcurrentDictionary<string, DateTime> _likedFailureCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<Task<SpotifyTrackDetails?>>> _resolveInFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> _likedCheckInFlight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _likedTrackIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _likedSyncLock = new(1, 1);
+    private DateTime _likedSyncUtc = DateTime.MinValue;
+    private bool _likedSyncComplete;
+    private int _likedTotal;
+    private DateTime _likedSyncRetryAfterUtc = DateTime.MinValue;
     private readonly object _cacheSaveLock = new();
     private readonly object _cacheFileLock = new();
     private System.Threading.Timer? _cacheSaveTimer;
@@ -162,6 +180,14 @@ public class SpotifyService
                 _likedStatusCache[entry.TrackId] = entry;
             }
 
+            foreach (var trackId in data.LikedTrackIds.Where(id => !string.IsNullOrWhiteSpace(id)))
+            {
+                _likedTrackIds[trackId] = 0;
+            }
+            _likedSyncUtc = data.LikedSyncUtc;
+            _likedSyncComplete = data.LikedSyncComplete;
+            _likedTotal = data.LikedTotal;
+
             if (data.ApiBlockedUntilUtc > now)
             {
                 _apiBlockedUntilUtc = data.ApiBlockedUntilUtc;
@@ -211,6 +237,10 @@ public class SpotifyService
                     .Select(kv => new CachedNegativeEntry { Key = kv.Key, ExpiresUtc = kv.Value })
                     .ToList(),
                 Liked = _likedStatusCache.Values.ToList(),
+                LikedTrackIds = _likedTrackIds.Keys.ToList(),
+                LikedSyncUtc = _likedSyncUtc,
+                LikedSyncComplete = _likedSyncComplete,
+                LikedTotal = _likedTotal,
                 ApiBlockedUntilUtc = _apiBlockedUntilUtc > now ? _apiBlockedUntilUtc : DateTime.MinValue,
                 IsQuotaExceeded = _apiBlockedUntilUtc > now && _isQuotaExceededBlock
             };
@@ -496,8 +526,7 @@ public class SpotifyService
             AppSettings.Current.SpotifyClientId = clientId;
             AppSettings.Current.SpotifyClientSecret = clientSecret;
             AppSettings.Current.Save();
-            _likedStatusCache.Clear();
-            _likedFailureCache.Clear();
+            ClearLikedAccountCache();
             SchedulePersistentCacheSave();
 
             ConnectionChanged?.Invoke(true);
@@ -563,6 +592,17 @@ public class SpotifyService
         return false;
     }
 
+    private void ClearLikedAccountCache()
+    {
+        _likedStatusCache.Clear();
+        _likedFailureCache.Clear();
+        _likedTrackIds.Clear();
+        _likedSyncUtc = DateTime.MinValue;
+        _likedSyncComplete = false;
+        _likedTotal = 0;
+        _likedSyncRetryAfterUtc = DateTime.MinValue;
+    }
+
     public void Disconnect()
     {
         _accessToken = null;
@@ -573,8 +613,7 @@ public class SpotifyService
         AppSettings.Current.Save();
         // La detección de canciones es universal y se conserva; el estado de
         // "Me gusta" pertenece a la cuenta desconectada y se limpia.
-        _likedStatusCache.Clear();
-        _likedFailureCache.Clear();
+        ClearLikedAccountCache();
         _temporaryFailureCache.Clear();
         SchedulePersistentCacheSave();
         ConnectionChanged?.Invoke(false);
@@ -1255,9 +1294,15 @@ public class SpotifyService
         if (string.IsNullOrWhiteSpace(cleanArtist) || string.IsNullOrWhiteSpace(cleanTitle)) return null;
 
         string prefix = $"{NormalizeForMatch(cleanArtist)}|{NormalizeForMatch(cleanTitle)}|";
+        string normalizedPrimaryArtist = NormalizeForMatch(ExtractPrimaryArtist(cleanArtist));
+        string normalizedTitle = NormalizeForMatch(cleanTitle);
+        string normalizedCoreTitle = NormalizeForMatch(ExtractCoreTitle(cleanTitle));
         var candidates = _trackDetailsCache.Values
-            .Where(e => e.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                        e.Details != null && !string.IsNullOrWhiteSpace(e.Details.Id));
+            .Where(e => e.Details != null && !string.IsNullOrWhiteSpace(e.Details.Id) &&
+                        (e.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                         (NormalizeForMatch(ExtractPrimaryArtist(e.Details.Artist)) == normalizedPrimaryArtist &&
+                          (NormalizeForMatch(e.Details.Title) == normalizedTitle ||
+                           NormalizeForMatch(ExtractCoreTitle(e.Details.Title)) == normalizedCoreTitle))));
 
         CachedTrackEntry? best;
         if (durationSeconds >= 30)
@@ -1265,13 +1310,19 @@ public class SpotifyService
             double durationMs = durationSeconds * 1000.0;
             best = candidates
                 .Where(e => e.Details.DurationMs > 0 && Math.Abs(e.Details.DurationMs - durationMs) <= 5000)
-                .OrderBy(e => Math.Abs(e.Details.DurationMs - durationMs))
+                .OrderByDescending(e => _likedTrackIds.ContainsKey(e.Details.Id))
+                .ThenByDescending(e => e.Details.IsExactSpotifyTrack)
+                .ThenBy(e => Math.Abs(e.Details.DurationMs - durationMs))
                 .ThenByDescending(e => e.LastSeenUtc)
                 .FirstOrDefault();
         }
         else
         {
-            best = candidates.OrderByDescending(e => e.LastSeenUtc).FirstOrDefault();
+            best = candidates
+                .OrderByDescending(e => _likedTrackIds.ContainsKey(e.Details.Id))
+                .ThenByDescending(e => e.Details.IsExactSpotifyTrack)
+                .ThenByDescending(e => e.LastSeenUtc)
+                .FirstOrDefault();
         }
 
         if (best == null) return null;
@@ -1340,6 +1391,7 @@ public class SpotifyService
                     var playingDetails = ParseTrackDetails(itemEl);
                     if (playingDetails != null && !string.IsNullOrEmpty(playingDetails.Id))
                     {
+                        playingDetails.IsExactSpotifyTrack = true;
                         cacheKey ??= BuildCacheKey(playingDetails.Artist, playingDetails.Title, durationSeconds);
                         SaveToCache(cacheKey, playingDetails);
                         return playingDetails;
@@ -1484,10 +1536,17 @@ public class SpotifyService
         SchedulePersistentCacheSave();
     }
 
-    private void SaveToCache(string cacheKey, SpotifyTrackDetails details)
+    private void SaveToCache(string cacheKey, SpotifyTrackDetails details, bool scheduleSave = true)
     {
         _negativeSearchCache.TryRemove(cacheKey, out _);
         _temporaryFailureCache.TryRemove(cacheKey, out _);
+
+        if (_trackDetailsCache.TryGetValue(cacheKey, out var existing) &&
+            string.Equals(existing.Details.Id, details.Id, StringComparison.OrdinalIgnoreCase) &&
+            existing.Details.IsExactSpotifyTrack)
+        {
+            details.IsExactSpotifyTrack = true;
+        }
 
         if (!_trackDetailsCache.ContainsKey(cacheKey) && _trackDetailsCache.Count >= MaxCacheEntries)
         {
@@ -1502,7 +1561,7 @@ public class SpotifyService
             LastSeenUtc = DateTime.UtcNow,
             HitCount = 1
         };
-        SchedulePersistentCacheSave();
+        if (scheduleSave) SchedulePersistentCacheSave();
     }
 
     private async Task<(SpotifyTrackDetails? Result, bool SearchAttempted)> SearchSpotifyTrackAsync(string cleanTitle, string? cleanArtist)
@@ -1671,15 +1730,35 @@ public class SpotifyService
     {
         if (string.IsNullOrWhiteSpace(trackId)) return null;
         string rawId = trackId.Replace("spotify:track:", "").Trim();
-        return _likedStatusCache.TryGetValue(rawId, out var cached) ? cached.IsLiked : null;
+        if (_likedTrackIds.ContainsKey(rawId)) return true;
+        if (_likedStatusCache.TryGetValue(rawId, out var cached)) return cached.IsLiked;
+        if (_likedSyncComplete && DateTime.UtcNow - _likedSyncUtc < LikedIncrementalSyncAge) return false;
+        return null;
+    }
+
+    public bool ShouldRefreshLikedStatus(string? trackId, bool forceRefresh = false)
+    {
+        if (string.IsNullOrWhiteSpace(trackId)) return true;
+        string rawId = trackId.Replace("spotify:track:", "").Trim();
+
+        // A synced Liked Songs ID is authoritative until the next sync;
+        // clicking the heart still verifies the real state before toggling.
+        if (_likedTrackIds.ContainsKey(rawId)) return false;
+        if (_likedSyncComplete && DateTime.UtcNow - _likedSyncUtc < LikedIncrementalSyncAge) return false;
+        if (!_likedStatusCache.TryGetValue(rawId, out var cached)) return true;
+
+        var age = DateTime.UtcNow - cached.CheckedUtc;
+        // False negatives are the visible bug: a song liked elsewhere can
+        // stay unmarked. Re-check those hourly on a song change. A cached
+        // true only refreshes on flyout-open after 24 hours, saving quota.
+        return cached.IsLiked
+            ? forceRefresh && age >= LikedStatusRefreshAge
+            : age >= LikedFalseRefreshAge;
     }
 
     public bool IsCachedLikedStatusStale(string? trackId)
     {
-        if (string.IsNullOrWhiteSpace(trackId)) return true;
-        string rawId = trackId.Replace("spotify:track:", "").Trim();
-        return !_likedStatusCache.TryGetValue(rawId, out var cached) ||
-               DateTime.UtcNow - cached.CheckedUtc >= LikedStatusRefreshAge;
+        return ShouldRefreshLikedStatus(trackId, forceRefresh: true);
     }
 
     public void RememberLikedStatus(string? trackId, bool isLiked)
@@ -1689,7 +1768,7 @@ public class SpotifyService
         SaveLikedCache(rawId, isLiked);
     }
 
-    private void SaveLikedCache(string rawId, bool isLiked)
+    private void SaveLikedCache(string rawId, bool isLiked, bool scheduleSave = true)
     {
         _likedFailureCache.TryRemove(rawId, out _);
         _likedStatusCache[rawId] = new CachedLikedEntry
@@ -1698,7 +1777,195 @@ public class SpotifyService
             IsLiked = isLiked,
             CheckedUtc = DateTime.UtcNow
         };
-        SchedulePersistentCacheSave();
+        if (isLiked) _likedTrackIds[rawId] = 0;
+        else _likedTrackIds.TryRemove(rawId, out _);
+        if (scheduleSave) SchedulePersistentCacheSave();
+    }
+
+    private bool IsLikedSyncDue(out bool fullSyncDue)
+    {
+        fullSyncDue = false;
+        if (_likedSyncUtc == DateTime.MinValue)
+        {
+            fullSyncDue = true;
+            return true;
+        }
+
+        var age = DateTime.UtcNow - _likedSyncUtc;
+        fullSyncDue = age >= LikedFullSyncAge ||
+                      (!_likedSyncComplete && _likedTotal > 0 &&
+                       _likedTotal <= LikedFullSyncMaxTracks && age >= LikedIncrementalSyncAge);
+        return fullSyncDue || age >= LikedIncrementalSyncAge;
+    }
+
+    private async Task<(int Total, List<SpotifyTrackDetails> Tracks)?> FetchLikedSongsPageAsync(int offset)
+    {
+        string? token = await GetValidAccessTokenAsync();
+        if (string.IsNullOrEmpty(token)) return null;
+
+        string url = $"{BaseApiUrl}/me/tracks?limit={LikedSyncPageSize}&offset={offset}";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req);
+        if ((int)resp.StatusCode == 429)
+        {
+            await HandleRateLimitResponseAsync(resp, "me/tracks sync");
+            return null;
+        }
+        if (!resp.IsSuccessStatusCode)
+        {
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Liked Songs sync failed: {resp.StatusCode} offset={offset}");
+            return null;
+        }
+
+        var json = await resp.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(json);
+        int total = doc.RootElement.TryGetProperty("total", out var totalProp) &&
+                    totalProp.ValueKind == JsonValueKind.Number && totalProp.TryGetInt32(out int totalValue)
+            ? totalValue
+            : 0;
+
+        var tracks = new List<SpotifyTrackDetails>();
+        if (doc.RootElement.TryGetProperty("items", out var itemsEl) &&
+            itemsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var itemEl in itemsEl.EnumerateArray())
+            {
+                if (!itemEl.TryGetProperty("track", out var trackEl) ||
+                    trackEl.ValueKind != JsonValueKind.Object) continue;
+                var details = ParseTrackDetails(trackEl);
+                if (details == null || string.IsNullOrWhiteSpace(details.Id)) continue;
+                details.IsExactSpotifyTrack = true;
+                tracks.Add(details);
+            }
+        }
+
+        return (total, tracks);
+    }
+
+    private void MergeLikedSongs(IEnumerable<SpotifyTrackDetails> tracks)
+    {
+        foreach (var details in tracks)
+        {
+            SaveLikedCache(details.Id, true, scheduleSave: false);
+            string cacheKey = BuildCacheKey(
+                details.Artist,
+                details.Title,
+                details.DurationMs > 0 ? details.DurationMs / 1000.0 : 0);
+            SaveToCache(cacheKey, details, scheduleSave: false);
+        }
+    }
+
+    /// <summary>
+    /// Sincroniza los IDs de "Canciones que te gustan" para pintar el
+    /// corazón sin gastar una petición por canción. Spotify devuelve 50
+    /// por página: si hay hasta 1.000 favoritos se hace una sincronización
+    /// completa semanal (máximo 20 peticiones) y una incremental diaria de
+    /// las páginas recientes. Si hay más de 1.000, no se descarga toda la
+    /// lista: solo se refrescan los favoritos recientes y el resto se
+    /// resuelve con la comprobación individual del corazón.
+    /// </summary>
+    public async Task EnsureLikedSongsSyncedAsync()
+    {
+        if (!IsConnected || IsApiBlocked() || DateTime.UtcNow < _likedSyncRetryAfterUtc) return;
+        if (!IsLikedSyncDue(out _)) return;
+
+        await _likedSyncLock.WaitAsync();
+        try
+        {
+            if (!IsConnected || IsApiBlocked() || DateTime.UtcNow < _likedSyncRetryAfterUtc) return;
+            if (!IsLikedSyncDue(out bool fullSyncDue)) return;
+
+            bool firstSync = _likedSyncUtc == DateTime.MinValue;
+            var firstPage = await FetchLikedSongsPageAsync(0);
+            if (firstPage == null)
+            {
+                _likedSyncRetryAfterUtc = DateTime.UtcNow.Add(TimeSpan.FromHours(1));
+                return;
+            }
+
+            int total = firstPage.Value.Total;
+            int pagesFetched = 1;
+
+            if (fullSyncDue && total <= LikedFullSyncMaxTracks)
+            {
+                var allTracks = new List<SpotifyTrackDetails>(firstPage.Value.Tracks);
+                for (int offset = LikedSyncPageSize; offset < total; offset += LikedSyncPageSize)
+                {
+                    var page = await FetchLikedSongsPageAsync(offset);
+                    if (page == null)
+                    {
+                        _likedSyncRetryAfterUtc = DateTime.UtcNow.Add(TimeSpan.FromHours(1));
+                        return;
+                    }
+                    pagesFetched++;
+                    allTracks.AddRange(page.Value.Tracks);
+                }
+
+                var newIds = new HashSet<string>(
+                    allTracks.Select(t => t.Id),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (var oldId in _likedTrackIds.Keys.Where(id => !newIds.Contains(id)).ToList())
+                {
+                    SaveLikedCache(oldId, false, scheduleSave: false);
+                }
+                _likedTrackIds.Clear();
+                MergeLikedSongs(allTracks);
+                _likedSyncComplete = true;
+            }
+            else
+            {
+                // Incremental: Spotify devuelve primero los agregados más
+                // recientes. Se sigue paginando solo mientras aparezcan IDs
+                // nuevos, con un tope de 5 páginas por día.
+                var pageTracks = firstPage.Value.Tracks;
+                int offset = 0;
+                while (true)
+                {
+                    int newCount = pageTracks.Count(t => !_likedTrackIds.ContainsKey(t.Id));
+                    MergeLikedSongs(pageTracks);
+
+                    offset += LikedSyncPageSize;
+                    bool mayHaveMoreNew = !firstSync && newCount > 0 && offset < total && pagesFetched < 5;
+                    if (!mayHaveMoreNew)
+                    {
+                        if (!firstSync && newCount > 0 && offset < total && pagesFetched >= 5)
+                        {
+                            _likedSyncComplete = false;
+                        }
+                        break;
+                    }
+
+                    var nextPage = await FetchLikedSongsPageAsync(offset);
+                    if (nextPage == null)
+                    {
+                        _likedSyncRetryAfterUtc = DateTime.UtcNow.Add(TimeSpan.FromHours(1));
+                        return;
+                    }
+                    pagesFetched++;
+                    pageTracks = nextPage.Value.Tracks;
+                }
+
+                if (total <= LikedSyncPageSize) _likedSyncComplete = true;
+                else if (firstSync) _likedSyncComplete = false;
+            }
+
+            _likedTotal = total;
+            _likedSyncUtc = DateTime.UtcNow;
+            _likedSyncRetryAfterUtc = DateTime.MinValue;
+            SchedulePersistentCacheSave();
+            FlyoutWindow.LogSpotifyDebug(
+                $"[SpotifyService] Liked Songs sync: total={total}, known={_likedTrackIds.Count}, complete={_likedSyncComplete}, pages={pagesFetched}");
+        }
+        catch (Exception ex)
+        {
+            _likedSyncRetryAfterUtc = DateTime.UtcNow.Add(TimeSpan.FromHours(1));
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Liked Songs sync error: {ex.Message}");
+        }
+        finally
+        {
+            _likedSyncLock.Release();
+        }
     }
 
     /// <summary>
