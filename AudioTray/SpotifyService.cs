@@ -1814,7 +1814,8 @@ public class SpotifyService
         }
         if (!resp.IsSuccessStatusCode)
         {
-            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Liked Songs sync failed: {resp.StatusCode} offset={offset}");
+            string errorBody = await resp.Content.ReadAsStringAsync();
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] Liked Songs sync failed: {resp.StatusCode} offset={offset} {errorBody}");
             return null;
         }
 
@@ -1970,7 +1971,10 @@ public class SpotifyService
 
     /// <summary>
     /// Consulta únicamente "Canciones que te gustan" mediante
-    /// GET /v1/me/tracks/contains. Sin forceRefresh reutiliza el estado
+    /// GET /v1/me/library/contains con una URI spotify:track:. Spotify
+    /// retiró /me/tracks/contains en 2026; el endpoint genérico con URI de
+    /// pista sigue refiriéndose solo a la canción guardada en "Me gusta",
+    /// no a playlists ni álbumes. Sin forceRefresh reutiliza el estado
     /// persistente aunque sea antiguo; el refresco se pide al abrir el
     /// flyout si venció o siempre antes de guardar/quitar con un clic.
     /// </summary>
@@ -2011,13 +2015,14 @@ public class SpotifyService
 
         try
         {
-            string tracksUrl = $"{BaseApiUrl}/me/tracks/contains?ids={Uri.EscapeDataString(rawId)}";
+            string trackUri = Uri.EscapeDataString($"spotify:track:{rawId}");
+            string tracksUrl = $"{BaseApiUrl}/me/library/contains?uris={trackUri}";
             using var req = new HttpRequestMessage(HttpMethod.Get, tracksUrl);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             var resp = await _http.SendAsync(req);
             if ((int)resp.StatusCode == 429)
             {
-                await HandleRateLimitResponseAsync(resp, "me/tracks/contains");
+                await HandleRateLimitResponseAsync(resp, "me/library/contains");
                 return null;
             }
             if (resp.IsSuccessStatusCode)
@@ -2028,13 +2033,14 @@ public class SpotifyService
                 {
                     bool isLiked = doc.RootElement[0].GetBoolean();
                     SaveLikedCache(rawId, isLiked);
-                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks/contains result: {isLiked} for {rawId}");
+                    FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains result: {isLiked} for {rawId}");
                     return isLiked;
                 }
             }
             else
             {
-                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks/contains failed: {resp.StatusCode}");
+                string errorBody = await resp.Content.ReadAsStringAsync();
+                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library/contains failed: {resp.StatusCode} {errorBody}");
             }
         }
         catch (Exception ex)
@@ -2050,7 +2056,9 @@ public class SpotifyService
     /// Deja la pista en el estado deseado de "Me gusta". Primero consulta el
     /// estado real: si ya estaba como el usuario quiere (por ejemplo, la
     /// marcó desde el celular), no vuelve a guardar ni la quita por error.
-    /// Solo usa PUT/DELETE /v1/me/tracks.
+    /// Usa PUT/DELETE /v1/me/library solo con una URI spotify:track:, que
+    /// es el reemplazo vigente de Spotify para guardar/quitar de
+    /// "Canciones que te gustan" tras retirar PUT/DELETE /me/tracks.
     /// </summary>
     public async Task<bool?> SetTrackLikedAsync(string trackId, bool desiredLiked)
     {
@@ -2068,23 +2076,25 @@ public class SpotifyService
         try
         {
             var method = desiredLiked ? HttpMethod.Put : HttpMethod.Delete;
-            string url = $"{BaseApiUrl}/me/tracks?ids={Uri.EscapeDataString(rawId)}";
+            string trackUri = Uri.EscapeDataString($"spotify:track:{rawId}");
+            string url = $"{BaseApiUrl}/me/library?uris={trackUri}";
             using var req = new HttpRequestMessage(method, url);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             var resp = await _http.SendAsync(req);
             if ((int)resp.StatusCode == 429)
             {
-                await HandleRateLimitResponseAsync(resp, "me/tracks");
+                await HandleRateLimitResponseAsync(resp, "me/library");
                 return null;
             }
             if (resp.IsSuccessStatusCode)
             {
                 SaveLikedCache(rawId, desiredLiked);
-                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks {method} succeeded -> liked={desiredLiked}");
+                FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} succeeded -> liked={desiredLiked}");
                 return desiredLiked;
             }
 
-            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/tracks {method} failed: {resp.StatusCode}");
+            string errorBody = await resp.Content.ReadAsStringAsync();
+            FlyoutWindow.LogSpotifyDebug($"[SpotifyService] /me/library {method} failed: {resp.StatusCode} {errorBody}");
         }
         catch (Exception ex)
         {
